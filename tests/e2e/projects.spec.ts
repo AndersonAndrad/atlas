@@ -199,10 +199,19 @@ test('displays unavailable directories and allows relocating them', async ({ atl
 test('future sections are visibly unavailable', async ({ atlas }) => {
   const { page } = await atlas.launch();
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  for (const available of ['Projects', 'Terminals', 'Sessions', 'Skills', 'Usage', 'Settings']) {
+  // Agents became the AI Team (PLAN-066).
+  for (const available of [
+    'Projects',
+    'Terminals',
+    'Sessions',
+    'AI Team',
+    'Skills',
+    'Usage',
+    'Settings',
+  ]) {
     await expect(nav.getByRole('button', { name: available })).toBeEnabled();
   }
-  for (const section of ['Agents', 'Accounts']) {
+  for (const section of ['Accounts']) {
     await expect(
       nav.getByRole('button', { name: `${section} (not available yet)` }),
     ).toBeDisabled();

@@ -61,6 +61,7 @@ import {
   SqliteTaskExecutionRepository,
   SqliteAuditRepository,
   SqliteTeamExecutionRepository,
+  SqliteTeamRequestRepository,
   SqliteTerminalGroupRepository,
   SqliteTerminalSessionRepository,
   getSchemaVersion,
@@ -77,6 +78,7 @@ import {
 import {
   SharedContextService,
   TaskExecutionTracker,
+  TeamRequestService,
   continuationPrompt,
   handoffMarkdown,
   type ResolvedTarget,
@@ -235,6 +237,8 @@ export interface Engine {
   readonly jobs: JobService;
   /** AI project audits (SDD-026 Task 01); they run as AGENT jobs in the Engine host. */
   readonly audits: ProjectAuditService;
+  /** AI Team requests and their leaders (PLAN-066). */
+  readonly teamRequests: TeamRequestService;
   /** Where a project is in Analyze → Review → Tasks → Execute → Review (PLAN-056). */
   projectWorkflow(projectId: string): Promise<ProjectWorkflowSummary>;
   /** Docker through the Docker CLI (SDD-013 Milestone A); optional, never required. */
@@ -429,6 +433,20 @@ function extensionRegistry(
  * Composition root of the headless Engine. Every client (desktop, CLI, tests)
  * builds the same services through this function.
  */
+/** The read-only runner speaks of audits; the AI Team leader reuses it (PLAN-066). */
+function leaderText(text: string | null): string | null {
+  return (
+    text
+      ?.replace('Install it to audit with it.', 'Install it to use it as a leader.')
+      .replace(
+        'Audits run only in the ATLAS desktop app.',
+        'Team leaders run only in the ATLAS desktop app.',
+      )
+      .replace(/a read-only audit/g, 'a read-only plan')
+      .replace(/the audit/g, 'the analysis') ?? null
+  );
+}
+
 export function createEngine(options: EngineOptions = {}): Engine {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
@@ -1055,6 +1073,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
             new PreflightJobExecutor(preflight),
             new AuditJobExecutor({
               audits: () => audits,
+              teamRequests: () => teamRequests,
               logs: new FilePreflightLogStore(path.join(dataDir, 'jobs', 'logs')),
               redact: redactCredentials,
               logger,
@@ -1141,7 +1160,8 @@ export function createEngine(options: EngineOptions = {}): Engine {
   });
   // A job that ended without running its audit (cancelled while queued, interrupted).
   jobs.subscribe((job) => {
-    if (job.payload.type !== 'AGENT' || !isFinalJobStatus(job.status)) return;
+    if (job.payload.type !== 'AGENT' || job.payload.kind !== 'project-audit') return;
+    if (!isFinalJobStatus(job.status)) return;
     void audits
       .jobFinished(
         job.payload.auditId,
@@ -1732,6 +1752,98 @@ export function createEngine(options: EngineOptions = {}): Engine {
       );
   });
 
+  // AI Team (PLAN-066): a read-only leader plans a request as an AGENT job; the approved
+  // plan runs through Execute with ATLAS.
+  const teamRequests: TeamRequestService = new TeamRequestService({
+    store: new SqliteTeamRequestRepository(db),
+    project: async (projectId) => {
+      try {
+        const details = await projects.getDetails(projectId);
+        return {
+          id: details.project.id,
+          name: details.project.name,
+          workspacePath: details.project.workspacePath,
+          available: details.availability.status === 'available',
+        };
+      } catch (error) {
+        if (error instanceof AtlasError && error.code === 'PROJECT_NOT_FOUND') return null;
+        throw error;
+      }
+    },
+    runner: {
+      availability: async (provider) => {
+        const result = await auditRunner.availability(provider);
+        return { available: result.available, reason: leaderText(result.reason) };
+      },
+      readOnlyMode: (provider) => (provider === 'claude' ? 'tools-restricted' : 'sandbox'),
+      run: async (request) => {
+        const outcome = await auditRunner.run({
+          auditId: request.requestId,
+          provider: request.provider,
+          profileDirectory: request.profileDirectory,
+          cwd: request.cwd,
+          prompt: request.prompt,
+          schema: request.schema,
+          timeoutMs: request.timeoutMs,
+          signal: request.signal,
+          output: request.output,
+          log: request.log,
+        });
+        if (outcome.kind === 'completed') return { kind: 'completed', answer: outcome.answer };
+        if (outcome.kind === 'failed') {
+          return { kind: 'failed', summary: leaderText(outcome.summary) ?? outcome.summary };
+        }
+        return outcome;
+      },
+    },
+    jobs: {
+      submit: (requestId) =>
+        jobs.create({ type: 'AGENT', kind: 'team-plan', requestId }, 'desktop'),
+      cancel: async (jobId) => {
+        await jobs.cancel(jobId);
+      },
+    },
+    profiles: () => usage.profiles(),
+    profileOptions: async () =>
+      (await teamExecutions.profileOptions()).map((profile) => ({
+        id: profile.id,
+        provider: profile.provider,
+        displayName: profile.displayName,
+        usedPercent: profile.usedPercent,
+        limited: profile.limited,
+      })),
+    tasks: {
+      create: async (projectId, input) => {
+        const target = await resolveContextTarget({ projectId });
+        const task = await context.createTask(target, input);
+        await contextChanged(target);
+        return { id: task.id };
+      },
+    },
+    teams: {
+      approve: (input) => teamExecutions.approve(input),
+      status: async (id) => (await teamRepository.get(id))?.status ?? null,
+    },
+    redact: redactCredentials,
+    onChanged: (request) => terminals?.publish({ type: 'team-request', request }),
+    clock,
+    generateId: randomUUID,
+    logger,
+  });
+  jobs.subscribe((job) => {
+    if (job.payload.type !== 'AGENT' || job.payload.kind !== 'team-plan') return;
+    if (!isFinalJobStatus(job.status)) return;
+    void teamRequests
+      .jobFinished(
+        job.payload.requestId,
+        job.status as 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED',
+        job.errorSummary,
+      )
+      .catch((error: unknown) =>
+        logger.warn('Team request could not follow its job', { error: describeError(error) }),
+      );
+  });
+
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -1875,6 +1987,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     cancelTaskExecution: (target, id) => taskExecutions.cancel(target, id),
     reviewTaskExecution: (target, id) => taskExecutions.review(target, id),
     teamExecutions,
+    teamRequests,
     projectWorkflow: async (projectId) => {
       const target = await resolveContextTarget({ projectId });
       const [review, tasks, teams] = await Promise.all([
@@ -1977,6 +2090,13 @@ export function createEngine(options: EngineOptions = {}): Engine {
           await audits.recover();
         } catch (error) {
           logger.warn('Interrupted project audits could not be closed', {
+            error: describeError(error),
+          });
+        }
+        try {
+          await teamRequests.recover();
+        } catch (error) {
+          logger.warn('Interrupted team plans could not be closed', {
             error: describeError(error),
           });
         }

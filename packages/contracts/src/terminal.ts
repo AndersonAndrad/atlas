@@ -1,4 +1,5 @@
 import type { TeamExecution } from './team.js';
+import type { TeamRequest } from './team-request.js';
 import type { ProjectAudit } from './audit.js';
 import { z } from 'zod';
 import { ProjectIdSchema, WorkspacePathSchema } from './project.js';
@@ -280,6 +281,8 @@ export type TerminalEvent =
   | { type: 'audit'; audit: ProjectAudit }
   /** An ATLAS team execution was approved or changed (SDD-026 Task 02). */
   | { type: 'team-execution'; execution: TeamExecution }
+  /** An AI Team request was created or changed (PLAN-066); carries the new state. */
+  | { type: 'team-request'; request: TeamRequest }
   /**
    * Open pull requests were read again, by hand or automatically (SDD-024 Task 04
    * Milestone C); clients reload the last result.

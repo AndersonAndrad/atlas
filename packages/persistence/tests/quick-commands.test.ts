@@ -82,7 +82,7 @@ describe('quick command scopes in SQLite (migration v25, SDD-025 Task 03)', () =
       setting(db, `quickCommands.project.${P2}`, { hidden: [], enabled: [id(3)] });
       setting(db, `quickCommands.project.${GONE}`, { hidden: [id(1)], enabled: [id(5)] });
     });
-    expect(getSchemaVersion(db)).toBe(25);
+    expect(getSchemaVersion(db)).toBe(26);
     expect(await repository.list()).toEqual([
       { id: id(1), name: 'c1', command: 'echo 1', scope: 'ALL', projectIds: [] },
       { id: id(2), name: 'c2', command: 'echo 2', scope: 'PROJECTS', projectIds: [P2] },

@@ -71,7 +71,9 @@ export type JobExecutionReference =
   /** The Git operation a GIT job runs (SDD-025); its log is the job's output. */
   | { type: 'git-operation'; operationId: string; repositoryRoot: string }
   /** The project audit an AGENT job runs (SDD-026); its results live in the audit. */
-  | { type: 'project-audit'; auditId: string };
+  | { type: 'project-audit'; auditId: string }
+  /** The AI Team leader analysis an AGENT job runs (PLAN-066); its plan lives in the request. */
+  | { type: 'team-plan'; requestId: string };
 
 /** Git actions that run as background jobs (SDD-025 Task 01). */
 export const GIT_JOB_ACTIONS = ['push', 'pull', 'fetch'] as const;
@@ -115,6 +117,12 @@ export type JobPayload =
       type: 'AGENT';
       kind: 'project-audit';
       auditId: string;
+    }
+  | {
+      /** An AI Team leader planning a request, read-only (PLAN-066). */
+      type: 'AGENT';
+      kind: 'team-plan';
+      requestId: string;
     };
 
 export interface BackgroundJob {
@@ -241,12 +249,21 @@ export const CreateGitJobSchema = z.discriminatedUnion('action', [
  * Starts a project audit the user already confirmed with `audit.start` (SDD-026); the
  * executor only accepts audits that are queued and have no job yet.
  */
-export const CreateAgentJobSchema = z.strictObject({
-  type: z.literal('AGENT'),
-  kind: z.literal('project-audit'),
-  auditId: z.uuid({ message: 'Invalid audit identifier.' }),
-  priority: z.enum(JOB_PRIORITIES).default('NORMAL'),
-});
+export const CreateAgentJobSchema = z.union([
+  z.strictObject({
+    type: z.literal('AGENT'),
+    kind: z.literal('project-audit'),
+    auditId: z.uuid({ message: 'Invalid audit identifier.' }),
+    priority: z.enum(JOB_PRIORITIES).default('NORMAL'),
+  }),
+  /** Starts the leader of a team request the user asked to analyze (PLAN-066). */
+  z.strictObject({
+    type: z.literal('AGENT'),
+    kind: z.literal('team-plan'),
+    requestId: z.uuid({ message: 'Invalid team request.' }),
+    priority: z.enum(JOB_PRIORITIES).default('NORMAL'),
+  }),
+]);
 
 export const CreateJobSchema = z.union([
   CreateCommandJobSchema,

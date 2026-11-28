@@ -142,10 +142,14 @@ export type TeamAdvanceMode = (typeof TEAM_ADVANCE_MODES)[number];
 
 const Id = z.uuid();
 
+/** A stage's assignment written by an AI Team leader (PLAN-066); see TeamStage.brief. */
+export const TEAM_STAGE_BRIEF_MAX = 3000;
+
 export const TeamStagePlanSchema = z.strictObject({
   role: z.enum(TEAM_ROLES),
   provider: z.enum(AI_PROVIDERS),
   profileId: Id.optional(),
+  brief: z.string().trim().min(1).max(TEAM_STAGE_BRIEF_MAX).optional(),
 });
 
 /** The user's approval of a plan, as reviewed in the preview (FR-005, FR-006). */
@@ -234,6 +238,11 @@ export interface TeamStage {
   provider: AiProvider;
   profileId: string | null;
   profileName: string | null;
+  /**
+   * The assignment an AI Team leader wrote for this stage (PLAN-066); it replaces the role's
+   * generic responsibility. Absent in teams approved before 0.51.0 and from Execute with ATLAS.
+   */
+  brief?: string | null;
   status: TeamStageStatus;
   /** Every run of this stage (retries add one), oldest first. */
   executionIds: string[];

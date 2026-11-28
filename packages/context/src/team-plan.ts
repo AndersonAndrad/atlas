@@ -312,7 +312,7 @@ export const STAGE_OBJECTIVE_MAX = 4000;
 
 export interface StageObjectiveInput {
   task: Pick<ContextTask, 'title' | 'objective'>;
-  stages: readonly Pick<TeamStage, 'role'>[];
+  stages: readonly (Pick<TeamStage, 'role'> & { brief?: string | null })[];
   index: number;
   /** Earlier stages that ended, with what Git shows they changed. */
   previous: readonly Pick<TeamStage, 'role' | 'status' | 'changedFiles' | 'commits'>[];
@@ -324,17 +324,31 @@ export interface StageObjectiveInput {
  * it through the usual bundle; nothing else of the project is repeated here.
  */
 export function stageObjective(input: StageObjectiveInput): string {
-  const role = input.stages[input.index]!.role;
-  const team = input.stages.map((stage) => TEAM_ROLE_LABELS[stage.role]).join(' → ');
-  const lines = [
-    `You are the ${TEAM_ROLE_LABELS[role]} of an ATLAS team (stage ${input.index + 1} of ${input.stages.length}: ${team}).`,
-    `Your responsibility: ${RESPONSIBILITIES[role].responsibility}`,
-    `Deliver: ${RESPONSIBILITIES[role].deliverables.join('; ')}.`,
-    'Do only your part; later members handle theirs. Exit the CLI when you are done.',
-    '',
-    `Task: ${input.task.title}`,
-    input.task.objective,
-  ];
+  const stage = input.stages[input.index]!;
+  const role = stage.role;
+  const team = input.stages.map((item) => TEAM_ROLE_LABELS[item.role]).join(' → ');
+  const brief = stage.brief ?? null;
+  // An AI Team leader's brief (PLAN-066) is the stage's assignment; the task's objective
+  // then only lists the plan, which the context bundle already carries.
+  const lines =
+    brief === null
+      ? [
+          `You are the ${TEAM_ROLE_LABELS[role]} of an ATLAS team (stage ${input.index + 1} of ${input.stages.length}: ${team}).`,
+          `Your responsibility: ${RESPONSIBILITIES[role].responsibility}`,
+          `Deliver: ${RESPONSIBILITIES[role].deliverables.join('; ')}.`,
+          'Do only your part; later members handle theirs. Exit the CLI when you are done.',
+          '',
+          `Task: ${input.task.title}`,
+          input.task.objective,
+        ]
+      : [
+          `You are the ${TEAM_ROLE_LABELS[role]} of an ATLAS team (stage ${input.index + 1} of ${input.stages.length}: ${team}).`,
+          `Request: ${input.task.title}`,
+          'Your assignment from the team leader:',
+          brief,
+          '',
+          'Do only your part; later members handle theirs. Exit the CLI when you are done.',
+        ];
   if (input.previous.length > 0) {
     lines.push('', 'Handoff from the earlier members (from Git):');
     for (const stage of input.previous) {

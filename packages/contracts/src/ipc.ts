@@ -94,6 +94,14 @@ import type {
   NotificationPreferences,
 } from './notification.js';
 import type {
+  AnalyzeTeamRequestInput,
+  CreateTeamRequestInput,
+  ExecuteTeamRequestInput,
+  TeamRequest,
+  TeamRequestOptions,
+  UpdateTeamRequestInput,
+} from './team-request.js';
+import type {
   CheckNoteLinksInput,
   CreateNoteInput,
   NoteLinkStatus,
@@ -636,6 +644,14 @@ export const IPC_CHANNELS = {
   aiContinueTeamExecution: 'atlas:ai:continue-team-execution',
   aiCancelTeamExecution: 'atlas:ai:cancel-team-execution',
   aiReviewTeamExecution: 'atlas:ai:review-team-execution',
+  teamRequestsOptions: 'atlas:team-requests:options',
+  teamRequestsList: 'atlas:team-requests:list',
+  teamRequestsCreate: 'atlas:team-requests:create',
+  teamRequestsUpdate: 'atlas:team-requests:update',
+  teamRequestsRemove: 'atlas:team-requests:remove',
+  teamRequestsAnalyze: 'atlas:team-requests:analyze',
+  teamRequestsCancel: 'atlas:team-requests:cancel',
+  teamRequestsExecute: 'atlas:team-requests:execute',
   quickCommandsList: 'atlas:quick-commands:list',
   quickCommandsCreate: 'atlas:quick-commands:create',
   quickCommandsUpdate: 'atlas:quick-commands:update',
@@ -1329,6 +1345,20 @@ export interface AtlasApi {
     ): Promise<IpcResult<TeamExecution>>;
     cancelTeamExecution(target: ContextTarget, id: string): Promise<IpcResult<TeamExecution>>;
     reviewTeamExecution(target: ContextTarget, id: string): Promise<IpcResult<TeamExecution>>;
+  };
+  /**
+   * AI Team (PLAN-066): requests, their read-only leader's plan and the team they start.
+   * Changes arrive as `team-request` events.
+   */
+  teamRequests: {
+    options(projectId: string): Promise<IpcResult<TeamRequestOptions>>;
+    list(projectId: string): Promise<IpcResult<TeamRequest[]>>;
+    create(input: CreateTeamRequestInput): Promise<IpcResult<TeamRequest>>;
+    update(input: UpdateTeamRequestInput): Promise<IpcResult<TeamRequest>>;
+    remove(id: string): Promise<IpcResult<null>>;
+    analyze(input: AnalyzeTeamRequestInput): Promise<IpcResult<TeamRequest>>;
+    cancel(id: string): Promise<IpcResult<TeamRequest>>;
+    execute(input: ExecuteTeamRequestInput): Promise<IpcResult<TeamRequest>>;
   };
   app: {
     info(): Promise<IpcResult<AppInfo>>;

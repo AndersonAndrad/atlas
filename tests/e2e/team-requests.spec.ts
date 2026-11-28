@@ -1,0 +1,119 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, test } from './fixtures';
+
+// AI Team (PLAN-066): a request saved for later, a read-only leader that plans two agents,
+// an AI instance per agent and the team started, against a fake Claude Code.
+
+const CLAUDE_HELP =
+  '--restricted --tools --allowedTools --permission-mode dontAsk --strict-mcp-config --no-session-persistence --output-format --json-schema';
+
+const PLAN = {
+  summary: 'Two agents: one builds the feature, one tests it.',
+  agents: [
+    {
+      role: 'backend',
+      reason: 'The Engine stores the preference.',
+      brief: 'Implement the store in src/prefs.ts.',
+      tasks: [
+        {
+          title: 'Store the preference',
+          objective: 'Persist it per project.',
+          acceptanceCriteria: ['It survives a restart'],
+          files: ['src/prefs.ts', '../outside.txt'],
+        },
+      ],
+    },
+    {
+      role: 'qa',
+      reason: 'It must be tested.',
+      brief: 'Write the tests.',
+      tasks: [
+        { title: 'Test it', objective: 'Cover the store.', acceptanceCriteria: [], files: [] },
+      ],
+    },
+  ],
+  risks: ['Existing settings must keep working.'],
+  questions: [],
+};
+
+/** A fake `claude` that answers `--help`, records how it ran and prints the leader's plan. */
+function fakeClaude(binDir: string, root: string) {
+  const args = path.join(root, 'claude-args.txt');
+  const stdin = path.join(root, 'claude-stdin.txt');
+  const result = {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    structured_output: PLAN,
+    usage: { input_tokens: 10, output_tokens: 10 },
+  };
+  const file = path.join(binDir, 'claude');
+  writeFileSync(
+    file,
+    `#!/bin/sh
+case "$*" in "--help") printf '%s\\n' '${CLAUDE_HELP}'; exit 0 ;; esac
+printf '%s\\n' "$@" > "${args}"
+cat > "${stdin}"
+printf '%s' '${JSON.stringify(result)}'
+exit 0
+`,
+  );
+  chmodSync(file, 0o755);
+  return { args, stdin };
+}
+
+test('plans a request with a read-only leader and starts the chosen agents', async ({ atlas }) => {
+  const dir = atlas.workspace('shop');
+  mkdirSync(path.join(dir, 'src'));
+  writeFileSync(path.join(dir, 'src', 'prefs.ts'), 'export {};\n');
+  atlas.cli('project', 'add', dir);
+  const fake = fakeClaude(atlas.binDir, atlas.root);
+  const { page } = await atlas.launch();
+
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('button', { name: 'AI Team' })
+    .click();
+  const view = page.getByTestId('team-view');
+
+  // Saved for later: nothing runs.
+  await view.getByTestId('team-new-request').click();
+  const form = view.getByTestId('team-request-form');
+  await form.getByLabel('Title').fill('Notification preferences');
+  await form.getByLabel('What do you need?').fill('Store a preference. token=ghp_secretvalue123');
+  await form.getByTestId('team-request-save').click();
+  const item = view
+    .getByTestId('team-request-item')
+    .filter({ hasText: 'Notification preferences' });
+  await expect(item).toContainText('Draft');
+  expect(existsSync(fake.stdin)).toBe(false);
+
+  // Analyzed later by the leader, which only reads.
+  await item.click();
+  await view.getByTestId('team-request-analyze-saved').click();
+  const plan = view.getByTestId('team-plan');
+  await expect(plan).toContainText('The leader recommends 2 agents for 2 tasks', {
+    timeout: 20_000,
+  });
+  await expect(item).toContainText('Plan ready');
+  await expect(plan).toContainText('A path outside the project was removed');
+  const args = readFileSync(fake.args, 'utf8').split('\n');
+  expect(args).toEqual(expect.arrayContaining(['-p', '--restricted', 'Read,Grep,Glob', 'dontAsk']));
+  const prompt = readFileSync(fake.stdin, 'utf8');
+  expect(prompt).toContain('team leader of an ATLAS AI team for the project "shop"');
+  expect(prompt).not.toContain('ghp_secretvalue123');
+
+  // Each agent gets an AI instance; the team starts once.
+  const agents = plan.getByTestId('team-plan-agent');
+  await expect(agents).toHaveCount(2);
+  await expect(agents.nth(0)).toContainText('Backend Engineer');
+  await expect(agents.nth(1).getByTestId('team-plan-instance')).toContainText('Claude Code');
+  await plan.getByTestId('team-plan-run').click();
+  await expect(view.getByTestId('team-request-status')).not.toHaveText('Plan ready', {
+    timeout: 20_000,
+  });
+  await expect(view.getByRole('button', { name: 'Open task' })).toBeVisible();
+  await view.getByRole('button', { name: 'Open task' }).click();
+  await expect(page.getByText('Notification preferences').first()).toBeVisible();
+});

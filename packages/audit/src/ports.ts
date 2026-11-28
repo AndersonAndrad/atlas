@@ -82,6 +82,8 @@ export interface AuditRunRequest {
   /** The project folder: the provider's working directory. */
   cwd: string;
   prompt: string;
+  /** The answer format given to the CLI; the audit report's when absent (AI Team leaders). */
+  schema?: object;
   timeoutMs: number;
   signal: AbortSignal;
   /** Diagnostic output of the CLI (its standard error) for the job's log, which redacts it. */

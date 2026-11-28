@@ -1247,4 +1247,24 @@ export const MIGRATIONS: readonly Migration[] = [
       DROP TABLE temp.quick_command_flags;
     `,
   },
+  {
+    version: 26,
+    name: 'team_requests',
+    // AI Team requests (PLAN-066): what the user needs, the leader and its plan. The request
+    // text, plan and answers live in `data` (credentials masked before storage); the task and
+    // team it started are referenced by id and keep their own lifecycle.
+    sql: `
+      CREATE TABLE team_requests (
+        id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+        project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+        status TEXT NOT NULL
+          CHECK (status IN ('DRAFT', 'ANALYZING', 'PLANNED', 'ANALYSIS_FAILED', 'EXECUTED')),
+        data TEXT NOT NULL CHECK (json_valid(data) AND length(data) <= 1048576),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX team_requests_project ON team_requests (project_id, created_at);
+      CREATE INDEX team_requests_analyzing ON team_requests (status) WHERE status = 'ANALYZING';
+    `,
+  },
 ];

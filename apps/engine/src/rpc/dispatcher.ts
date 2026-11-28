@@ -447,6 +447,18 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
       engine.teamExecutions.cancel(target, id),
     'ai.reviewTeamExecution': ([target, id]: [ContextTarget, string]) =>
       engine.teamExecutions.review(target, id),
+    'teamRequests.options': ([input]: [{ projectId: string }]) =>
+      engine.teamRequests.options(input.projectId),
+    'teamRequests.list': ([input]: [unknown]) => engine.teamRequests.list(input),
+    'teamRequests.create': ([input]: [unknown]) => engine.teamRequests.create(input),
+    'teamRequests.update': ([input]: [unknown]) => engine.teamRequests.update(input),
+    'teamRequests.remove': async ([id]: [unknown]) => {
+      await engine.teamRequests.remove(id);
+      return null;
+    },
+    'teamRequests.analyze': ([input]: [unknown]) => engine.teamRequests.analyze(input),
+    'teamRequests.cancel': ([id]: [unknown]) => engine.teamRequests.cancel(id),
+    'teamRequests.execute': ([input]: [unknown]) => engine.teamRequests.execute(input),
     'quickCommands.list': () => engine.quickCommands.list(),
     'quickCommands.create': ([input]: [unknown]) => engine.quickCommands.create(input),
     'quickCommands.update': ([id, input]: [string, unknown]) =>

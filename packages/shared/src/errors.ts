@@ -48,6 +48,7 @@ export const ERROR_CODES = [
   'TEAM_EXECUTION_NOT_FOUND',
   'TEAM_EXECUTION_ACTIVE',
   'TEAM_EXECUTION_INVALID_STATE',
+  'TEAM_REQUEST_NOT_FOUND',
   'AUDIT_PROVIDER_UNAVAILABLE',
   'AUDIT_CONFIRMATION_REQUIRED',
   'AUDIT_ACTIVE',
@@ -185,6 +186,7 @@ export const USER_MESSAGES: Record<ErrorCode, string> = {
   TEAM_EXECUTION_ACTIVE:
     'This task is already running with ATLAS or a provider. Wait for it to finish or cancel it.',
   TEAM_EXECUTION_INVALID_STATE: 'This action is not available in the current team status.',
+  TEAM_REQUEST_NOT_FOUND: 'The AI Team request could not be found. It may have been removed.',
   AUDIT_PROVIDER_UNAVAILABLE:
     'This AI provider cannot run a read-only audit. Install or update it, or choose another provider.',
   AUDIT_CONFIRMATION_REQUIRED:

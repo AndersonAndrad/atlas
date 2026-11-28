@@ -7,9 +7,12 @@
 terminals) implemented and validated with automated tests (PLAN-013 revision 1) — awaiting
 the developer's approval and a manual check with the real Claude Code and Codex CLIs.
 Stage A2 (headless execution and automatic outcome capture) depends on SDD-004
-Milestone B and has not started. Milestones B and C have not started.
+Milestone B and has not started. Milestone B part 1, the AI Team leader and plan
+(PLAN-066), is implemented and awaits approval; the rest of Milestones B and C has not
+started.
 
-Part I documents the implementation. Part II preserves the specification as received.
+Part I documents the implementation (Part I-B: the AI Team). Part II preserves the
+specification as received.
 
 ---
 
@@ -313,6 +316,97 @@ and must not be reported as done until it is performed.
 - `agent` scope and `observed` verification are defined but unused until Milestone B.
 
 ---
+
+# Part I-B — Milestone B part 1: AI Team (PLAN-066)
+
+Approved 2026-11-28 by Anderson Andrade, PLAN-066 revision 2 ("aprovo e pode seguir a
+recomendação"), with the recommendations for Q1–Q4. R1–R8 were presented but not
+acknowledged by ID. Version 0.51.0, schema v26.
+
+It covers FR-515 (understanding the objective, a plan, roles and assignments, approval),
+FR-516 (roles chosen per request, removable before execution), FR-517 (each agent gets its
+own assignment) and FR-518 (a planning phase stored with the request) in a minimal form.
+Agents still run one after another (FR-519 dependencies, parallel work and validation loops
+are not built).
+
+## Decisions (Q1–Q4)
+
+- **Q1:** the AI Team screen replaces the disabled Agents entry of the main navigation.
+- **Q2:** a new request starts with the leader of the project's latest request.
+- **Q3:** the tasks of an agent left out go to the agent before it (or the first kept one).
+- **Q4:** at most 6 agents, with different roles, and 12 tasks per plan.
+
+## Flow
+
+```text
+request (draft) ──Analyze──► leader job (read-only) ──► plan (PLANNED) ──Run team──► task + team execution
+      ▲                              │ fails/cancelled                │ answers
+      └── edit (plan becomes stale)  └──► ANALYSIS_FAILED ──Analyze──┘ ──► Analyze again
+```
+
+- **Request:** project, title (200), what the user needs (100,000 characters, credentials
+  masked with the Engine's redaction before storage), leader (Claude Code or Codex) and its
+  account profile, or the CLI's own configuration. **Save for later** stores a draft without
+  calling any AI; **Analyze now** also starts the leader.
+- **Leader:** an `AGENT` background job of kind `team-plan`, run by the read-only runner of
+  project audits with another answer schema: Claude Code with `--restricted`, read and
+  search tools only and `dontAsk`; Codex in its read-only sandbox. The CLI's `--help` is
+  checked first; an unavailable leader is refused before anything is queued. 20 minutes at
+  most, cancellable, shown in Operations. The prompt separates the user's request (the
+  instruction) from the repository (untrusted data) and asks to respect contributor rules
+  such as `CLAUDE.md` and `AGENTS.md` in the briefs.
+- **Plan validation** (`parseTeamLeaderAnswer`): answers far larger than the schema are
+  refused; text is cut and stripped of control and bidirectional characters; unknown roles
+  are removed, repeated roles joined, agents beyond 6 and tasks beyond 12 removed, paths
+  that could leave the project removed, each with a warning. A plan without any agent with
+  work is refused.
+- **Questions:** the user's answers (10,000 characters) go to the next analysis with the
+  previous questions. Changing the request text or the leader makes the plan stale (back to
+  draft); the title alone does not.
+- **Run team:** the user chooses the AI instance (provider and account) of each agent and
+  whether the next agent starts automatically. ATLAS creates one shared-context task (the
+  plan's summary and tasks) and approves an Execute with ATLAS team whose stages are the
+  kept agents in order, each with `brief`: the leader's assignment and its tasks
+  (3,000 characters). The stage objective uses the brief instead of the role's generic
+  responsibility. A repeated click returns the same team; a failed start reuses the task.
+- **Statuses:** Draft, Planning, Plan ready, No plan, then the team's own status. After a
+  restart, analyses still marked as running end as failed.
+
+## Contracts
+
+- **Engine methods** (desktop only): `teamRequests.options`, `list`, `create`, `update`,
+  `remove`, `analyze`, `cancel` and `execute`. Renderer bridge `atlas.teamRequests` with the
+  same operations; changes arrive as `team-request` events.
+- **Jobs:** `AGENT` payloads have a `kind`: `project-audit` or `team-plan` (with
+  `requestId`); the job reference `team-plan` points at the request.
+- **Teams:** `TeamStagePlanSchema.brief` and `TeamStage.brief` (optional; absent in teams
+  approved before 0.51.0).
+- **Error:** `TEAM_REQUEST_NOT_FOUND`.
+- **Storage:** migration v26, `team_requests` (id, project, status, JSON data up to 1 MB,
+  times); rows are deleted with their project.
+
+## Tests
+
+- **`packages/context/tests/team-request.test.ts`:** plan parsing, warnings, limits,
+  refusals, safe paths, the prompt, moving tasks of removed agents, briefs and objectives;
+  the service: drafts without AI, masked credentials, unavailable leaders, the job with the
+  chosen account, failures, cancellation, interruption, timeout, answers, execution with the
+  chosen instances once, task reuse, stale plans and validation.
+- **`packages/persistence/tests/team-requests.test.ts`:** v25 → v26, storage, cascade.
+- **`apps/engine/tests/team-requests.test.ts`:** the `team-plan` job with a redacted log; the
+  Engine refusing the CLI and explaining that leaders run only in the desktop app.
+- **`apps/engine/tests/team-execution.test.ts`:** a stage receives the leader's assignment.
+- **`tests/e2e/team-requests.spec.ts`** (fake Claude Code): a draft, then the analysis, the
+  plan, the instances and the team started. **`security.spec`** pins the bridge.
+
+## Known limitations
+
+- Agents run one after another in terminals of the project folder, interactively, as in
+  Execute with ATLAS; teams of different requests are not isolated from each other.
+  Parallel teams in Git worktrees with a merge after commit are the next plan (PLAN-067).
+- The leader's plan is a model's proposal: it is shown for review and nothing runs without
+  **Run team**.
+- Tested with a fake CLI; a manual check with the real Claude Code and Codex is pending.
 
 # Part II — Specification as received
 

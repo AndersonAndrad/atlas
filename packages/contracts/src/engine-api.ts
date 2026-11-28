@@ -5,6 +5,16 @@ import {
   type TeamProposal,
 } from './team.js';
 import {
+  AnalyzeTeamRequestSchema,
+  CreateTeamRequestSchema,
+  ExecuteTeamRequestSchema,
+  ListTeamRequestsSchema,
+  TeamRequestIdSchema,
+  UpdateTeamRequestSchema,
+  type TeamRequest,
+  type TeamRequestOptions,
+} from './team-request.js';
+import {
   CreateFindingTasksSchema,
   DecideFindingsSchema,
   StartAuditSchema,
@@ -530,6 +540,15 @@ export const ENGINE_METHOD_PARAMS = {
   'ai.continueTeamExecution': z.tuple([Target, Uuid, TeamContinueActionSchema]),
   'ai.cancelTeamExecution': z.tuple([Target, Uuid]),
   'ai.reviewTeamExecution': z.tuple([Target, Uuid]),
+  // AI Team (PLAN-066); desktop only. The services validate every input again.
+  'teamRequests.options': z.tuple([ListTeamRequestsSchema]),
+  'teamRequests.list': z.tuple([ListTeamRequestsSchema]),
+  'teamRequests.create': z.tuple([CreateTeamRequestSchema]),
+  'teamRequests.update': z.tuple([UpdateTeamRequestSchema]),
+  'teamRequests.remove': z.tuple([TeamRequestIdSchema]),
+  'teamRequests.analyze': z.tuple([AnalyzeTeamRequestSchema]),
+  'teamRequests.cancel': z.tuple([TeamRequestIdSchema]),
+  'teamRequests.execute': z.tuple([ExecuteTeamRequestSchema]),
   'quickCommands.list': z.tuple([]),
   'quickCommands.create': z.tuple([QuickCommandInputSchema]),
   'quickCommands.update': z.tuple([QuickCommandIdSchema, QuickCommandInputSchema]),
@@ -899,6 +918,14 @@ export interface EngineMethodResults {
   'ai.continueTeamExecution': TeamExecution;
   'ai.cancelTeamExecution': TeamExecution;
   'ai.reviewTeamExecution': TeamExecution;
+  'teamRequests.options': TeamRequestOptions;
+  'teamRequests.list': TeamRequest[];
+  'teamRequests.create': TeamRequest;
+  'teamRequests.update': TeamRequest;
+  'teamRequests.remove': null;
+  'teamRequests.analyze': TeamRequest;
+  'teamRequests.cancel': TeamRequest;
+  'teamRequests.execute': TeamRequest;
   'quickCommands.list': QuickCommand[];
   'quickCommands.create': QuickCommand;
   'quickCommands.update': QuickCommand;

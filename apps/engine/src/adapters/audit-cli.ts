@@ -58,7 +58,7 @@ const HELP_ARGUMENTS: Record<AiProvider, readonly string[]> = {
   codex: ['exec', '--help'],
 };
 
-export function claudeAuditArguments(): string[] {
+export function claudeAuditArguments(schema: object = AUDIT_REPORT_JSON_SCHEMA): string[] {
   return [
     '-p',
     '--restricted',
@@ -73,7 +73,7 @@ export function claudeAuditArguments(): string[] {
     '--output-format',
     'json',
     '--json-schema',
-    JSON.stringify(AUDIT_REPORT_JSON_SCHEMA),
+    JSON.stringify(schema),
   ];
 }
 
@@ -315,7 +315,7 @@ export class CliAuditRunner implements AuditProviderRunner {
     env: Record<string, string>,
     request: AuditRunRequest,
   ): Promise<AuditRunOutcome> {
-    const result = await this.spawnCollect(file, claudeAuditArguments(), {
+    const result = await this.spawnCollect(file, claudeAuditArguments(request.schema), {
       cwd: request.cwd,
       env,
       timeoutMs: request.timeoutMs,
@@ -358,7 +358,9 @@ export class CliAuditRunner implements AuditProviderRunner {
     try {
       const schemaFile = path.join(directory, 'schema.json');
       const answerFile = path.join(directory, 'answer.json');
-      await writeFile(schemaFile, JSON.stringify(AUDIT_REPORT_JSON_SCHEMA), { mode: 0o600 });
+      await writeFile(schemaFile, JSON.stringify(request.schema ?? AUDIT_REPORT_JSON_SCHEMA), {
+        mode: 0o600,
+      });
       const events = new CodexEventReader(
         (command) => request.log(`Codex ran: ${command.replace(/\s+/g, ' ').slice(0, 500)}`),
         () => request.log('Codex reported an error event.'),

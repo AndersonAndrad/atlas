@@ -440,6 +440,16 @@ const api: AtlasApi = {
     reviewTeamExecution: (target, id) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiReviewTeamExecution, target, id),
   },
+  teamRequests: {
+    options: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsOptions, { projectId }),
+    list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsList, { projectId }),
+    create: (input) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsCreate, input),
+    update: (input) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsUpdate, input),
+    remove: (id) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsRemove, id),
+    analyze: (input) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsAnalyze, input),
+    cancel: (id) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsCancel, id),
+    execute: (input) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsExecute, input),
+  },
   app: {
     info: () => ipcRenderer.invoke(IPC_CHANNELS.appInfo),
     copyText: (text, target) => ipcRenderer.invoke(IPC_CHANNELS.copyText, text, target),

@@ -308,6 +308,21 @@ describe('TeamExecutionService approval and execution (Milestones B and C)', () 
     expect(service.isStage(runs[0]!.id)).toBe(true);
   });
 
+  it('gives a member the assignment an AI Team leader wrote for it (PLAN-066)', async () => {
+    const { service, runs } = harness();
+    const team = await approve(service, [
+      {
+        role: 'backend',
+        provider: 'claude',
+        brief: 'Implement the store.\nTask 1: Store it',
+      } as never,
+    ]);
+    expect(team.stages[0]).toMatchObject({ brief: 'Implement the store.\nTask 1: Store it' });
+    expect(runs[0]?.objective).toContain('Your assignment from the team leader:');
+    expect(runs[0]?.objective).toContain('Task 1: Store it');
+    expect(runs[0]?.objective).not.toContain('Your responsibility:');
+  });
+
   it('opens every member in one terminal group named after the task', async () => {
     const { service, groups, runOptions, settle, latest } = harness();
     await approve(service, [

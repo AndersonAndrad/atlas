@@ -8,3 +8,5 @@ export * from './retrieval/scoring.js';
 export * from './retrieval/text.js';
 export * from './task-execution.js';
 export * from './team-plan.js';
+export * from './team-request.js';
+export * from './team-request-service.js';

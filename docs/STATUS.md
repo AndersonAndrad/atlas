@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-11-28 — PLAN-065 (SDD-009 Milestone B: system notifications).
+Last updated: 2026-11-28 — PLAN-066 (AI Team: a read-only leader plans agents for a request).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -82,7 +82,34 @@ Milestone B: open pull requests in the Pull Request Center) is implemented and a
 Version 0.48.0 (schema v25). PLAN-064 (SDD-024 Task 04 Milestones C and D: automatic pull
 request refresh and review request notifications) is implemented and awaits approval. Version
 0.49.0 (schema v25). PLAN-065 (SDD-009 Milestone B: system notifications) is implemented and
-awaits approval. Version 0.50.0 (schema v25).
+awaits approval. Version 0.50.0 (schema v25). PLAN-066 (AI Team: requests, a read-only leader
+that plans the agents, an AI instance per agent) is implemented and awaits approval. Version
+0.51.0 (schema v26).
+
+## PLAN-066 — AI Team: leader, plan, agents and requests for later
+
+- Approved 2026-11-28 by Anderson Andrade (revision 2: "aprovo e pode seguir a
+  recomendação"), with the recommendations for Q1–Q4. R1–R8 were presented but not
+  acknowledged by ID. Revision 1 (a leader in Execute with ATLAS) was replaced by the user's
+  simpler screen. Details: SDD-005 Part I-B and ADR-077.
+- What changed:
+  - **AI Team** replaces the disabled Agents entry: requests of a project, saved as drafts
+    or analyzed now.
+  - **Leader:** Claude Code or Codex with a chosen account profile, read-only, as a
+    background job (20 minutes at most); it answers with a plan validated by ATLAS (at most 6
+    agents with different roles and 12 tasks; unsafe paths removed).
+  - **Plan:** how many agents and why, each agent's assignment and tasks, risks and
+    questions; answers send the request back to the leader.
+  - **Run team:** the user chooses each agent's AI instance and may leave agents out; one
+    shared-context task is created and Execute with ATLAS runs the agents in order, each with
+    the leader's assignment.
+- Migration v26 (`team_requests`). Rolling back to 0.50.0 needs a database copy taken before
+  0.51.0 first ran; jobs of the new `team-plan` kind are unknown to 0.50.0.
+- Validation: unit, persistence and Engine tests with fake leaders. The E2E spec was written
+  but not run in this session (Docker was not running). The real Claude Code and Codex
+  leaders need a manual check.
+- Next (PLAN-067, needs its own plan and approval): teams working in parallel in Git
+  worktrees with a merge after commit, and specialist teams per area of the system.
 
 ## PLAN-065 — SDD-009 Milestone B: system notifications
 

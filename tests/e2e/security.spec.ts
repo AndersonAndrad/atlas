@@ -24,6 +24,7 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
       jobKeys: Object.keys((w.atlas as { jobs: object }).jobs).sort(),
       dockerKeys: Object.keys((w.atlas as { docker: object }).docker).sort(),
       hostingKeys: Object.keys((w.atlas as { hosting: object }).hosting).sort(),
+      teamRequestKeys: Object.keys((w.atlas as { teamRequests: object }).teamRequests).sort(),
       httpKeys: Object.keys((w.atlas as { http: object }).http).sort(),
       extensionKeys: Object.keys((w.atlas as { extensions: object }).extensions).sort(),
       projectFileKeys: Object.keys((w.atlas as { projectFiles: object }).projectFiles).sort(),
@@ -58,8 +59,20 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
       'quickCommands',
       'sessions',
       'skills',
+      'teamRequests',
       'terminals',
       'usage',
+    ],
+    // AI Team (PLAN-066): requests and their plans by id; nothing runs a command.
+    teamRequestKeys: [
+      'analyze',
+      'cancel',
+      'create',
+      'execute',
+      'list',
+      'options',
+      'remove',
+      'update',
     ],
     // Preflight names workspaces and runs by id; a folder outside projects must come from
     // the picker, and a run starts only with the digests the user authorized.

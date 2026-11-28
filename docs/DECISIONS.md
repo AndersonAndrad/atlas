@@ -1025,3 +1025,24 @@ superseded decisions are marked, not deleted.
   - No schema change.
   - The system notification itself is checked manually, per platform.
   - Content can appear on a lock screen unless **Hide content** is on.
+
+## ADR-077 — The AI Team leader is a read-only job; its plan runs through Execute with ATLAS (PLAN-066)
+
+- **Context**: The user wants to describe a need, have a leader plan the agents and their
+  work, choose each agent's AI instance and start the team. Execute with ATLAS (SDD-026
+  Task 02) already runs approved teams; project audits already run Claude Code and Codex
+  read-only as background jobs.
+- **Decision**:
+  - A team request is stored (migration v26) and analyzed by the audit runner with the
+    leader's answer schema, as an `AGENT` job of kind `team-plan`.
+  - ATLAS validates and bounds the answer before showing it; the user approves by choosing
+    instances and running the team.
+  - The team is an Execute with ATLAS team on one new shared-context task; each stage gets
+    the leader's assignment (`brief`) instead of the role's generic responsibility.
+- **Alternatives**: a heuristic leader (rejected: it cannot read a long request); letting
+  the leader start agents itself (rejected: no approval point, and agents would run without
+  the user's choice of accounts); a new orchestrator (rejected for now: Execute with ATLAS
+  already handles stages, pauses and review).
+- **Consequences**:
+  - Agents run sequentially in the project folder until worktree isolation exists.
+  - Rolling back to 0.50.0 needs a database copy; `team-plan` jobs are unknown to it.

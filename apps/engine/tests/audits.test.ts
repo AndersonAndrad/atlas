@@ -431,6 +431,9 @@ describe('AuditJobExecutor (SDD-026 FR-005)', () => {
     const values = new Map<string, string>();
     const executor = new AuditJobExecutor({
       audits: () => audits,
+      teamRequests: () => {
+        throw new Error('No team requests in audit tests.');
+      },
       logs: new FilePreflightLogStore(path.join(temp.dir, 'logs')),
       redact: (text) => text.replace(/sk-[a-z0-9]+/g, '[redacted]'),
       logger: noopLogger,
@@ -478,7 +481,7 @@ describe('AuditJobExecutor (SDD-026 FR-005)', () => {
     });
     const finished: BackgroundJob[] = [];
     jobs.subscribe((job) => {
-      if (job.payload.type !== 'AGENT') return;
+      if (job.payload.type !== 'AGENT' || job.payload.kind !== 'project-audit') return;
       if (['COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED'].includes(job.status)) {
         finished.push(job);
         void audits.jobFinished(job.payload.auditId, job.status as 'CANCELLED', job.errorSummary);

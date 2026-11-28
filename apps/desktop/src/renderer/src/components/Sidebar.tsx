@@ -39,6 +39,7 @@ export type AppView =
   | 'extensions'
   | 'context'
   | 'sessions'
+  | 'team'
   | 'skills'
   | 'quick-commands'
   | 'usage'
@@ -65,7 +66,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'extensions', label: 'Extensions', icon: Puzzle, view: 'extensions' },
   { id: 'context', label: 'Context', icon: Database, view: 'context' },
   { id: 'sessions', label: 'Sessions', icon: ListChecks, view: 'sessions' },
-  { id: 'agents', label: 'Agents', icon: Bot },
+  { id: 'team', label: 'AI Team', icon: Bot, view: 'team' },
   { id: 'skills', label: 'Skills', icon: Sparkles, view: 'skills' },
   { id: 'quick-commands', label: 'Quick commands', icon: Zap, view: 'quick-commands' },
   { id: 'accounts', label: 'Accounts', icon: KeyRound },

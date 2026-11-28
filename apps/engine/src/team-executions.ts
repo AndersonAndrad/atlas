@@ -204,6 +204,8 @@ export class TeamExecutionService {
           provider: stage.provider,
           profileId: profile?.id ?? null,
           profileName: profile?.displayName ?? null,
+          // An AI Team leader's assignment (PLAN-066); the role's generic one otherwise.
+          brief: stage.brief ?? null,
           status: 'PENDING',
           executionIds: [],
           sessionIds: [],
@@ -712,6 +714,11 @@ export class TeamExecutionService {
   }
 
   /** The profiles with their latest subscription use; never converted to money. */
+  /** Visible account profiles with their latest known subscription use (AI Team). */
+  profileOptions(): Promise<TeamProfileOption[]> {
+    return this.profiles();
+  }
+
   private async profiles(): Promise<TeamProfileOption[]> {
     const overview = await this.deps.usage();
     return overview.profiles
