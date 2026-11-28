@@ -1,36 +1,44 @@
-import type { ProjectWorktreeView, TeamRequest, TeamRequestOptions } from '@atlas/contracts';
+import type { TeamRequest } from '@atlas/contracts';
 import {
+  AlertCircle,
   Bot,
   FolderGit2,
   ListChecks,
   Loader2,
   Pencil,
   Plus,
+  RotateCw,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import type { useProjects } from '@/hooks/useProjects';
 import { cn } from '@/lib/utils';
-import { onTerminalLifecycle } from '@/terminal/state/terminal-events';
 import { PROVIDER_LABELS, REQUEST_STATUS_LABELS, TEAM_STATUS_LABELS } from '../format';
+import { useTeamProjects } from '../hooks/useTeamProjects';
+import {
+  EMPTY_PROJECT_DATA,
+  groupRequests,
+  REQUEST_FILTER_LABELS,
+  REQUEST_FILTERS,
+  REQUEST_PHASE_LABELS,
+  requestPhase,
+  type TeamRequestFilter,
+} from '../requests-view';
 import { TeamPlanView } from './TeamPlanView';
 import { TeamRequestForm } from './TeamRequestForm';
 import { WorktreeCard } from './WorktreeCard';
 
-type Selection = { kind: 'new' } | { kind: 'request'; id: string } | { kind: 'worktrees' } | null;
+type Selection =
+  | { kind: 'new'; projectId: string }
+  | { kind: 'request'; projectId: string; id: string }
+  | { kind: 'worktrees'; projectId: string }
+  | null;
 
 function statusLabel(request: TeamRequest): string {
   if (request.status === 'EXECUTED' && request.teamStatus !== null) {
@@ -40,9 +48,9 @@ function statusLabel(request: TeamRequest): string {
 }
 
 /**
- * AI Team (PLAN-066 revision 2): requests of a project, saved for later or analyzed by a
- * read-only leader that plans the agents; the user picks each agent's AI instance and runs
- * the team.
+ * AI Team (PLAN-066 revision 2, PLAN-071): requests of every project, grouped by project and
+ * filtered by phase, saved for later or analyzed by a read-only leader that plans the agents;
+ * the user picks each agent's AI instance and runs the team.
  */
 export function TeamView({
   projects,
@@ -54,113 +62,65 @@ export function TeamView({
   /** Reviews a worktree in the Git view (PLAN-067). */
   onOpenGit: (repositoryRoot: string) => void;
 }) {
-  const items = projects.items ?? [];
-  const [projectId, setProjectId] = useState<string | null>(
-    projects.selected?.project.id ?? items[0]?.project.id ?? null,
+  const projectList = useMemo(
+    () => (projects.items ?? []).map((item) => ({ id: item.project.id, name: item.project.name })),
+    [projects.items],
   );
-  const activeProject = projectId ?? projects.selected?.project.id ?? items[0]?.project.id ?? null;
-  const [requests, setRequests] = useState<TeamRequest[]>([]);
-  const [options, setOptions] = useState<TeamRequestOptions | null>(null);
-  const [worktrees, setWorktrees] = useState<ProjectWorktreeView[]>([]);
+  const projectIds = useMemo(() => projectList.map((project) => project.id), [projectList]);
+  const { data, reload, upsert } = useTeamProjects(projectIds);
+  const [filter, setFilter] = useState<TeamRequestFilter>('all');
   const [selection, setSelection] = useState<Selection>(null);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const worktreesRef = useRef<ProjectWorktreeView[]>([]);
-  useEffect(() => {
-    worktreesRef.current = worktrees;
-  }, [worktrees]);
 
-  const load = useCallback(async (project: string) => {
-    try {
-      const [list, next, trees] = await Promise.all([
-        unwrap(api().teamRequests.list(project)),
-        unwrap(api().teamRequests.options(project)),
-        unwrap(api().worktrees.list(project)),
-      ]);
-      setRequests(list);
-      setOptions(next);
-      setWorktrees(trees);
-      setError(null);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (activeProject === null) return;
-    const timer = setTimeout(() => void load(activeProject), 0);
-    const unsubscribe = onTerminalLifecycle((event) => {
-      if (
-        (event.type === 'team-request' && event.request.projectId === activeProject) ||
-        (event.type === 'team-execution' && event.execution.projectId === activeProject) ||
-        (event.type === 'worktrees' && event.projectId === activeProject) ||
-        // Commits and changes in a worktree change what it can merge.
-        (event.type === 'git' &&
-          worktreesRef.current.some((tree) => event.repositoryRoot === tree.path))
-      ) {
-        void load(activeProject);
-      }
-    });
-    return () => {
-      clearTimeout(timer);
-      unsubscribe();
-    };
-  }, [activeProject, load]);
-
+  const groups = groupRequests(projectList, data, filter);
+  // A selection whose project was removed is dropped.
+  const current =
+    selection !== null && selection.kind !== 'new' && !projectIds.includes(selection.projectId)
+      ? null
+      : selection;
+  const selectedProject = current !== null && current.kind !== 'new' ? current.projectId : null;
+  const projectData =
+    selectedProject === null ? null : (data[selectedProject] ?? EMPTY_PROJECT_DATA);
+  const options = projectData?.options ?? null;
+  const worktrees = projectData?.worktrees ?? [];
   const selected =
-    selection?.kind === 'request'
-      ? (requests.find((request) => request.id === selection.id) ?? null)
+    current?.kind === 'request'
+      ? (projectData?.requests.find((request) => request.id === current.id) ?? null)
       : null;
+  // A new request starts in the project of the selected request, else the selected project.
+  const defaultProject =
+    selectedProject ?? projects.selected?.project.id ?? projectList[0]?.id ?? null;
 
   const replace = (request: TeamRequest) => {
-    setRequests((current) =>
-      [request, ...current.filter((item) => item.id !== request.id)].sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt),
-      ),
-    );
-    setSelection({ kind: 'request', id: request.id });
+    upsert(request);
+    setSelection({ kind: 'request', projectId: request.projectId, id: request.id });
     setEditing(false);
+    void reload(request.projectId);
   };
 
-  const act = async (work: () => Promise<unknown>) => {
+  const act = async (projectId: string, work: () => Promise<unknown>) => {
     setError(null);
     try {
       await work();
-      if (activeProject !== null) await load(activeProject);
     } catch (caught) {
       setError(errorMessage(caught));
     }
+    await reload(projectId);
   };
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="team-view">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">AI Team</h1>
-        <Select
-          value={activeProject ?? undefined}
-          onValueChange={(value) => {
-            setProjectId(value);
-            setSelection(null);
-          }}
-          disabled={items.length === 0}
-        >
-          <SelectTrigger className="h-8 w-40 sm:w-56" aria-label="Project">
-            <SelectValue placeholder="Choose a project" />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((item) => (
-              <SelectItem key={item.project.id} value={item.project.id}>
-                {item.project.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
         <Button
           size="sm"
-          disabled={activeProject === null}
+          disabled={defaultProject === null}
           onClick={() => {
-            setSelection({ kind: 'new' });
+            if (defaultProject === null) return;
+            setSelection({ kind: 'new', projectId: defaultProject });
             setEditing(false);
+            setError(null);
           }}
           data-testid="team-new-request"
         >
@@ -169,75 +129,177 @@ export function TeamView({
         </Button>
       </header>
 
-      {activeProject === null ? (
+      {projectList.length === 0 ? (
         <div className="text-muted-foreground flex flex-1 items-center justify-center p-8 text-sm">
           Register a project first.
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <nav
-            className="max-h-56 shrink-0 overflow-y-auto border-b lg:max-h-none lg:w-72 lg:border-r lg:border-b-0"
+            className="flex max-h-72 shrink-0 flex-col border-b lg:max-h-none lg:w-80 lg:border-r lg:border-b-0"
             aria-label="Team requests"
           >
-            <div className="border-b p-2">
-              <button
-                type="button"
-                className={cn(
-                  'hover:bg-accent flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm outline-none focus-visible:ring-2',
-                  selection?.kind === 'worktrees' && 'bg-accent',
-                )}
-                aria-current={selection?.kind === 'worktrees' ? 'true' : undefined}
-                onClick={() => setSelection({ kind: 'worktrees' })}
-                data-testid="team-worktrees"
-              >
-                <FolderGit2 className="size-4" aria-hidden="true" />
-                <span className="flex-1">Worktrees</span>
-                <span className="text-muted-foreground text-xs">{worktrees.length}</span>
-              </button>
+            <div
+              className="flex shrink-0 gap-1 border-b p-2"
+              role="group"
+              aria-label="Show requests"
+              data-testid="team-request-filter"
+            >
+              {REQUEST_FILTERS.map((value) => (
+                <Button
+                  key={value}
+                  type="button"
+                  size="sm"
+                  variant={filter === value ? 'secondary' : 'ghost'}
+                  className="h-7 flex-1"
+                  aria-pressed={filter === value}
+                  onClick={() => setFilter(value)}
+                  data-filter={value}
+                >
+                  {REQUEST_FILTER_LABELS[value]}
+                </Button>
+              ))}
             </div>
-            {requests.length === 0 ? (
-              <p className="text-muted-foreground p-4 text-xs">
-                No requests yet. Create one, save it for later or let a leader plan it now.
-              </p>
-            ) : (
-              <ul className="flex flex-col p-2">
-                {requests.map((request) => {
-                  const active = selection?.kind === 'request' && selection.id === request.id;
-                  return (
-                    <li key={request.id}>
-                      <button
-                        type="button"
-                        className={cn(
-                          'hover:bg-accent flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-sm outline-none focus-visible:ring-2',
-                          active && 'bg-accent',
-                        )}
-                        aria-current={active ? 'true' : undefined}
-                        onClick={() => {
-                          setSelection({ kind: 'request', id: request.id });
-                          setEditing(false);
-                        }}
-                        data-testid="team-request-item"
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {groups.length === 0 && (
+                <p className="text-muted-foreground p-4 text-xs">
+                  No {filter === 'planning' ? 'request in planning' : 'running team'} in any
+                  project.
+                </p>
+              )}
+              {groups.map((group) => {
+                const headingId = `team-project-${group.projectId}`;
+                const worktreesActive =
+                  current?.kind === 'worktrees' && current.projectId === group.projectId;
+                return (
+                  <section
+                    key={group.projectId}
+                    className="border-b p-2 last:border-b-0"
+                    aria-labelledby={headingId}
+                    data-testid="team-project-group"
+                  >
+                    <div className="flex items-center gap-2 px-2.5 pt-1 pb-1.5">
+                      <h2
+                        id={headingId}
+                        className="min-w-0 flex-1 truncate text-xs font-semibold tracking-wide uppercase"
+                        title={group.projectName}
                       >
-                        <span className="truncate font-medium">{request.title}</span>
-                        <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
-                          {request.status === 'ANALYZING' && (
-                            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                          )}
-                          {statusLabel(request)}
-                          {request.plan !== null && (
-                            <span className="flex items-center gap-0.5">
-                              · <Bot className="size-3" aria-hidden="true" />
-                              {request.plan.agents.length}
-                              <span className="sr-only"> agents</span>
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                        {group.projectName}
+                      </h2>
+                      {group.loading && (
+                        <Loader2
+                          className="text-muted-foreground size-3 animate-spin"
+                          aria-label="Loading"
+                        />
+                      )}
+                      <span className="text-muted-foreground text-xs">
+                        {group.requests.length}
+                        {filter !== 'all' && ` / ${group.total}`}
+                        <span className="sr-only"> requests</span>
+                      </span>
+                    </div>
+                    {group.error !== null && (
+                      <div
+                        className="text-destructive flex items-start gap-1.5 px-2.5 py-1 text-xs"
+                        role="alert"
+                      >
+                        <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+                        <span className="min-w-0 flex-1 break-words">{group.error}</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1.5"
+                          disabled={group.loading}
+                          onClick={() => void reload(group.projectId)}
+                        >
+                          <RotateCw />
+                          Retry
+                        </Button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className={cn(
+                        'hover:bg-accent flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm outline-none focus-visible:ring-2',
+                        worktreesActive && 'bg-accent',
+                      )}
+                      aria-current={worktreesActive ? 'true' : undefined}
+                      onClick={() => {
+                        setSelection({ kind: 'worktrees', projectId: group.projectId });
+                        setError(null);
+                      }}
+                      data-testid="team-worktrees"
+                    >
+                      <FolderGit2 className="size-4" aria-hidden="true" />
+                      <span className="flex-1">Worktrees</span>
+                      <span className="text-muted-foreground text-xs">{group.worktrees}</span>
+                    </button>
+                    {group.requests.length === 0 ? (
+                      !group.loading &&
+                      group.error === null && (
+                        <p className="text-muted-foreground px-2.5 py-1.5 text-xs">
+                          No requests yet.
+                        </p>
+                      )
+                    ) : (
+                      <ul className="flex flex-col">
+                        {group.requests.map((request) => {
+                          const active = current?.kind === 'request' && current.id === request.id;
+                          const phase = requestPhase(request);
+                          return (
+                            <li key={request.id}>
+                              <button
+                                type="button"
+                                className={cn(
+                                  'hover:bg-accent flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left text-sm outline-none focus-visible:ring-2',
+                                  active && 'bg-accent',
+                                )}
+                                aria-current={active ? 'true' : undefined}
+                                onClick={() => {
+                                  setSelection({
+                                    kind: 'request',
+                                    projectId: request.projectId,
+                                    id: request.id,
+                                  });
+                                  setEditing(false);
+                                  setError(null);
+                                }}
+                                data-testid="team-request-item"
+                              >
+                                <span className="truncate font-medium">{request.title}</span>
+                                <span className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+                                  <Badge
+                                    variant={phase === 'started' ? 'default' : 'outline'}
+                                    className="px-1.5 py-0 text-[10px]"
+                                    data-testid="team-request-phase"
+                                  >
+                                    {REQUEST_PHASE_LABELS[phase]}
+                                  </Badge>
+                                  {request.status === 'ANALYZING' && (
+                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                  )}
+                                  {/* The status adds nothing when it repeats the phase. */}
+                                  {statusLabel(request) !== REQUEST_PHASE_LABELS[phase] &&
+                                    statusLabel(request)}
+                                  {request.plan !== null && (
+                                    <span className="flex items-center gap-0.5">
+                                      · <Bot className="size-3" aria-hidden="true" />
+                                      {request.plan.agents.length}
+                                      <span className="sr-only"> agents</span>
+                                    </span>
+                                  )}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
           </nav>
 
           <section className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4" aria-live="polite">
@@ -247,7 +309,7 @@ export function TeamView({
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}
-              {selection === null && (
+              {(current === null || (current.kind === 'request' && selected === null)) && (
                 <div className="text-muted-foreground flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center text-sm">
                   <Bot className="size-6" aria-hidden="true" />
                   <p>
@@ -256,10 +318,11 @@ export function TeamView({
                   </p>
                 </div>
               )}
-              {selection?.kind === 'worktrees' && (
+              {current?.kind === 'worktrees' && (
                 <section className="flex flex-col gap-3" aria-labelledby="team-worktrees-title">
-                  <h2 id="team-worktrees-title" className="text-base font-semibold">
-                    Worktrees
+                  <h2 id="team-worktrees-title" className="text-base font-semibold break-words">
+                    Worktrees ·{' '}
+                    {projectList.find((project) => project.id === current.projectId)?.name}
                   </h2>
                   <p className="text-muted-foreground text-xs">
                     Each team that runs isolated works in its own worktree, so teams change the
@@ -273,16 +336,17 @@ export function TeamView({
                         key={tree.id}
                         worktree={tree}
                         onOpenGit={onOpenGit}
-                        onChanged={() => void load(activeProject)}
+                        onChanged={() => void reload(current.projectId)}
                       />
                     ))
                   )}
                 </section>
               )}
-              {selection?.kind === 'new' && (
+              {current?.kind === 'new' && (
                 <TeamRequestForm
-                  projectId={activeProject}
-                  options={options}
+                  projects={projectList}
+                  projectId={current.projectId}
+                  options={data[current.projectId]?.options ?? null}
                   request={null}
                   onSaved={replace}
                   onCancel={() => setSelection(null)}
@@ -306,7 +370,8 @@ export function TeamView({
 
                   {editing ? (
                     <TeamRequestForm
-                      projectId={activeProject}
+                      projects={projectList}
+                      projectId={selected.projectId}
                       options={options}
                       request={selected}
                       onSaved={replace}
@@ -330,7 +395,9 @@ export function TeamView({
                             variant="outline"
                             size="sm"
                             onClick={() =>
-                              void act(() => unwrap(api().teamRequests.cancel(selected.id)))
+                              void act(selected.projectId, () =>
+                                unwrap(api().teamRequests.cancel(selected.id)),
+                              )
                             }
                           >
                             <X />
@@ -354,7 +421,7 @@ export function TeamView({
                               key={tree.id}
                               worktree={tree}
                               onOpenGit={onOpenGit}
-                              onChanged={() => void load(activeProject)}
+                              onChanged={() => void reload(selected.projectId)}
                             />
                           ))}
                       {selected.status === 'EXECUTED' && (
@@ -395,7 +462,7 @@ export function TeamView({
                             variant="ghost"
                             size="sm"
                             onClick={() =>
-                              void act(async () => {
+                              void act(selected.projectId, async () => {
                                 await unwrap(api().teamRequests.remove(selected.id));
                                 setSelection(null);
                               })
@@ -410,7 +477,7 @@ export function TeamView({
                           <Button
                             size="sm"
                             onClick={() =>
-                              void act(() =>
+                              void act(selected.projectId, () =>
                                 unwrap(api().teamRequests.analyze({ id: selected.id })),
                               )
                             }

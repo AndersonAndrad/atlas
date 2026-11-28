@@ -9,9 +9,10 @@ the developer's approval and a manual check with the real Claude Code and Codex 
 Stage A2 (headless execution and automatic outcome capture) depends on SDD-004
 Milestone B and has not started. Milestone B part 1, the AI Team leader and plan
 (PLAN-066), and part 2, teams in parallel Git worktrees (PLAN-067, FR-522), are implemented
-and await approval; the rest of Milestones B and C has not started.
+and await approval, as is the AI Team list of every project (PLAN-071); the rest of
+Milestones B and C has not started.
 
-Part I documents the implementation (Part I-B: the AI Team). Part II preserves the
+Part I documents the implementation (Part I-B to I-D: the AI Team). Part II preserves the
 specification as received.
 
 ---
@@ -467,8 +468,8 @@ user reviews and commits in the worktree ─► Merge into <base> (project folde
   planned with a preparation (its job id); the team starts when the job completes, and a
   failed, cancelled or interrupted setup is reported so that Run team retries in the same
   worktree. A request that has a worktree always runs there.
-- The **Worktrees** entry of the AI Team screen lists the project's worktrees; the request
-  shows its own. Each card shows the branch, folder, base, commits to merge and uncommitted
+- The **Worktrees** entry of each project group in the AI Team screen lists that project's
+  worktrees (Part I-D); the request shows its own. Each card shows the branch, folder, base, commits to merge and uncommitted
   files, and offers Review in Git, Open terminal, Merge into the base and Remove.
 
 ## Contracts
@@ -508,6 +509,58 @@ user reviews and commits in the worktree ─► Merge into <base> (project folde
 - Merge conflicts between parallel teams are resolved by the user, as for any merge.
 - Tested with real Git and a fake AI CLI; a manual check with the real Claude Code and Codex
   is pending.
+
+# Part I-D — AI Team: requests of every project (PLAN-071)
+
+Approved 2026-11-28 by Anderson Andrade, PLAN-071 revision 1 ("aprove"), with the
+recommendations for Q1–Q2. R1–R5 were presented but not acknowledged by ID. Version 0.56.0;
+no schema, Engine, contract or IPC change.
+
+## Decisions (Q1–Q2)
+
+- **Q1:** with the **All** filter every registered project has a group, even without
+  requests, so its Worktrees entry stays reachable. With **Planning** or **Running**, a
+  project without a matching request is left out unless it failed to load.
+- **Q2:** a new request starts in the project of the selected request, else the selected
+  project, else the first one.
+
+## Behavior
+
+- The AI Team screen no longer has a project picker in its header. The left list groups
+  the requests of every registered project, in the order of the projects, newest first.
+  Each group shows the project name, its request count and its own **Worktrees** entry.
+- Each request shows its phase: **Planning** (Draft, Planning, Plan ready, No plan) or
+  **Started** (the team was started; the team status follows it). A filter shows **All**,
+  **Planning** or **Running** (started) requests.
+- The renderer calls `teamRequests.list`, `teamRequests.options` and `worktrees.list` for
+  each project, all projects in parallel. A project that fails shows the error and Retry in
+  its group and keeps the data already shown; the other projects are not affected. Only the
+  first load and a retry show the loading state.
+- A `team-request`, `team-execution` or `worktrees` event reloads only its project; a `git`
+  event reloads the project that owns the worktree at that path. Only the latest load of a
+  project is applied.
+- The new-request form has a **Project** select next to Title. Choosing another project
+  loads its leader options and starts from its latest leader; a reply for a project no
+  longer chosen is ignored. An existing request keeps its project (the select is disabled).
+- The detail, Run team, worktree cards and actions use the project of the selected request.
+
+## Tests
+
+- **`apps/desktop/tests/team-requests-view.test.ts`:** the phase of each status, the
+  filter, grouping and order, projects without requests, a project that fails among
+  others, and keeping data when a reload fails.
+- **`tests/e2e/team-requests.spec.ts`** (fake Claude Code): two projects grouped in the list,
+  the phase of each request, the filter, and a request created in the project chosen in the
+  form, whose leader works on that project. The earlier tests check that the form selects
+  the only project.
+- New test ids: `team-request-filter`, `team-project-group`, `team-request-phase`,
+  `team-request-project`. The existing ids are kept.
+
+## Known limitations
+
+- Opening the screen makes three calls per project; with many projects it opens more
+  slowly (`worktrees.list` runs Git in each worktree).
+- A request cannot move to another project.
 
 # Part II — Specification as received
 

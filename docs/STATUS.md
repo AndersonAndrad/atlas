@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-11-28 — PLAN-069 (App Builds: EAS builds validated before the stores).
+Last updated: 2026-11-28 — PLAN-071 (AI Team: requests of every project).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -90,7 +90,23 @@ into the base branch after the user commits) is implemented and awaits approval.
 message drafts, commit checks run by hand, central project window) is implemented and awaits
 approval. Version 0.53.0 (schema v27). PLAN-069 (App Builds: Expo EAS builds followed and
 validated before a store release) is implemented and awaits approval. Version 0.54.0 (schema
-v28).
+v28). PLAN-071 (AI Team: the requests of every project, grouped, with their phase and a
+filter; the project is chosen in the new-request form) is implemented and awaits approval.
+Version 0.56.0 (schema v28).
+
+## PLAN-071 — AI Team: requests of every project
+
+- Approved 2026-11-28 by Anderson Andrade ("aprove"), with the recommendations for Q1–Q2.
+  R1–R5 were presented but not acknowledged by ID. Details: SDD-005 Part I-D.
+- What changed (renderer only): the AI Team list groups the requests of every project, each
+  with its phase (Planning or Started) and a filter (All, Planning, Running); a project that
+  fails to load shows its error and Retry without hiding the others; the project is chosen
+  in the new-request form, which reloads the leader options for it.
+- No dependency, schema, Engine, contract or IPC change. Rolling back to 0.54.0 needs no
+  data step.
+- Validation: unit tests, lint, typecheck and format pass; the AI Team E2E spec passes with
+  two projects. In this environment Electron sometimes hangs at launch; those runs passed
+  when repeated.
 
 ## PLAN-069 — App Builds: EAS builds validated before the stores
 

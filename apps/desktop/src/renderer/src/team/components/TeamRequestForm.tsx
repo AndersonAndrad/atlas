@@ -4,8 +4,8 @@ import {
   type TeamRequest,
   type TeamRequestOptions,
 } from '@atlas/contracts';
-import { Save, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { Loader2, Save, Sparkles } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -21,35 +21,73 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { instanceOptions, instanceValue, parseInstance, type Instance } from '../format';
 
+/** The leader a new request starts with: the project's latest one, else an available CLI. */
+function defaultLeader(options: TeamRequestOptions | null): Instance {
+  const available = options?.providers.find((item) => item.available)?.provider ?? 'claude';
+  return options?.lastLeader ?? { provider: available, profileId: null };
+}
+
 /**
- * A new request, or the changes of one not analyzed yet (PLAN-066): the leader, its account
- * and what the team must do. "Save for later" keeps a draft without calling any AI.
+ * A new request, or the changes of one not analyzed yet (PLAN-066): the project (PLAN-071),
+ * the leader, its account and what the team must do. "Save for later" keeps a draft without
+ * calling any AI.
  */
 export function TeamRequestForm({
-  projectId,
-  options,
+  projects,
+  projectId: initialProjectId,
+  options: initialOptions,
   request,
   onSaved,
   onCancel,
 }: {
+  /** Registered projects; a new request picks one, an existing request keeps its own. */
+  projects: readonly { id: string; name: string }[];
   projectId: string;
+  /** Leader options of `projectId` already loaded, if any. */
   options: TeamRequestOptions | null;
   /** The request being edited; null for a new one. */
   request: TeamRequest | null;
   onSaved: (request: TeamRequest) => void;
   onCancel: () => void;
 }) {
-  const available = options?.providers.find((item) => item.available)?.provider ?? 'claude';
-  const initialLeader: Instance = request?.leader ??
-    options?.lastLeader ?? { provider: available, profileId: null };
+  const [projectId, setProjectId] = useState(request?.projectId ?? initialProjectId);
+  // Options loaded after choosing another project; the given ones apply to `initialProjectId`.
+  const [loadedOptions, setLoadedOptions] = useState<TeamRequestOptions | null>(null);
+  const [loadingOptions, setLoadingOptions] = useState(false);
   const [title, setTitle] = useState(request?.title ?? '');
   const [context, setContext] = useState(request?.context ?? '');
-  const [leader, setLeader] = useState(instanceValue(initialLeader));
+  // null follows the default leader of the options, which can arrive after the form opens.
+  const [chosenLeader, setLeader] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Only the options of the last chosen project apply.
+  const optionsRequest = useRef(0);
+  const options =
+    projectId === initialProjectId ? (loadedOptions ?? initialOptions) : loadedOptions;
+  const leader = chosenLeader ?? instanceValue(request?.leader ?? defaultLeader(options));
   const choices = instanceOptions(options);
   const unavailable = options?.providers.filter((item) => !item.available) ?? [];
-  const valid = title.trim() !== '' && context.trim() !== '';
+  const valid = title.trim() !== '' && context.trim() !== '' && !loadingOptions;
+
+  const chooseProject = async (next: string) => {
+    if (next === projectId) return;
+    const current = ++optionsRequest.current;
+    setProjectId(next);
+    setLoadedOptions(null);
+    setLeader(null);
+    setLoadingOptions(true);
+    setError(null);
+    try {
+      const loaded = await unwrap(api().teamRequests.options(next));
+      if (current !== optionsRequest.current) return;
+      setLoadedOptions(loaded);
+    } catch (caught) {
+      if (current !== optionsRequest.current) return;
+      setError(errorMessage(caught));
+    } finally {
+      if (current === optionsRequest.current) setLoadingOptions(false);
+    }
+  };
 
   const save = async (analyze: boolean) => {
     setSaving(true);
@@ -84,20 +122,54 @@ export function TeamRequestForm({
       }}
       data-testid="team-request-form"
     >
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="team-request-title">Title</Label>
-        <Input
-          id="team-request-title"
-          value={title}
-          maxLength={TEAM_REQUEST_TITLE_MAX}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="e.g. Notification preferences per project"
-          autoFocus
-        />
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)]">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Label htmlFor="team-request-title">Title</Label>
+          <Input
+            id="team-request-title"
+            value={title}
+            maxLength={TEAM_REQUEST_TITLE_MAX}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="e.g. Notification preferences per project"
+            autoFocus
+          />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Label htmlFor="team-request-project">Project</Label>
+          <Select
+            value={projectId}
+            onValueChange={(value) => void chooseProject(value)}
+            // The project of a saved request cannot change.
+            disabled={request !== null || saving}
+          >
+            <SelectTrigger
+              id="team-request-project"
+              className="w-full"
+              data-testid="team-request-project"
+            >
+              <SelectValue placeholder="Choose a project" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  {project.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="team-request-leader">Leader</Label>
-        <Select value={leader} onValueChange={setLeader}>
+        <Label htmlFor="team-request-leader" className="flex items-center gap-1.5">
+          Leader
+          {loadingOptions && (
+            <>
+              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+              <span className="sr-only">Loading the leaders of the project</span>
+            </>
+          )}
+        </Label>
+        <Select value={leader} onValueChange={setLeader} disabled={loadingOptions}>
           <SelectTrigger
             id="team-request-leader"
             className="w-full sm:w-96"
