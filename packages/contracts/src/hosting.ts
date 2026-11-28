@@ -201,3 +201,156 @@ export type CheckHostingAccessInput = z.infer<typeof CheckHostingAccessSchema>;
 
 /** Remotes checked at most per request, so one click never floods a provider. */
 export const HOSTING_ACCESS_CHECK_MAX_REMOTES = 50;
+
+// ---------------------------------------------------------------------------
+// Pull Request Center — open pull requests (SDD-024 Task 04 Milestone B, PLAN-062). Lists
+// are fetched only when asked and kept in Engine memory; nothing is stored.
+// ---------------------------------------------------------------------------
+
+/** Repositories asked per refresh, so one click never floods a provider. */
+export const HOSTING_PULL_REQUEST_REPOSITORIES_MAX = 50;
+/** Open pull requests read per repository: the most recently updated first page. */
+export const HOSTING_PULL_REQUESTS_PER_REPOSITORY = 50;
+
+/** How a pull request relates to the account that read it. */
+export const HOSTING_PULL_REQUEST_RELATIONS = ['REVIEW_REQUESTED', 'AUTHORED', 'OTHER'] as const;
+export type HostingPullRequestRelation = (typeof HOSTING_PULL_REQUEST_RELATIONS)[number];
+
+export interface HostingPullRequestPerson {
+  login: string | null;
+  displayName: string | null;
+}
+
+export interface HostingProjectRef {
+  projectId: string;
+  projectName: string;
+}
+
+export interface HostingPullRequest {
+  repositoryKey: string;
+  provider: HostingProvider;
+  owner: string;
+  name: string;
+  /** The registered projects whose remotes reach this repository. */
+  projects: HostingProjectRef[];
+  /** The account that read it. */
+  accountId: string;
+  number: number;
+  title: string;
+  /** The provider's web page; null when the answer did not name a provider page. */
+  url: string | null;
+  author: HostingPullRequestPerson;
+  sourceBranch: string;
+  targetBranch: string;
+  draft: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** People whose review is still pending. */
+  reviewers: HostingPullRequestPerson[];
+  /** GitHub teams asked to review; not matched against the account (PLAN-062 R6). */
+  teamReviewers: string[];
+  relation: HostingPullRequestRelation;
+}
+
+/** Why a repository has, or has not, its pull requests in the list. */
+export const HOSTING_PULL_REQUEST_REPOSITORY_STATES = [
+  'LOADED',
+  'NO_ACCOUNT',
+  'AMBIGUOUS',
+  'NO_CREDENTIAL',
+  'NOT_FOUND',
+  'INVALID_CREDENTIALS',
+  'PERMISSION_DENIED',
+  'RATE_LIMITED',
+  'UNREACHABLE',
+  'ERROR',
+  'NOT_ASKED',
+] as const;
+export type HostingPullRequestRepositoryState =
+  (typeof HOSTING_PULL_REQUEST_REPOSITORY_STATES)[number];
+
+export interface HostingPullRequestRepository {
+  repositoryKey: string;
+  provider: HostingProvider;
+  owner: string;
+  name: string;
+  projects: HostingProjectRef[];
+  accountId: string | null;
+  state: HostingPullRequestRepositoryState;
+  /** Short and safe to show; never contains a token. */
+  message: string | null;
+  pullRequestCount: number;
+  /** More open pull requests exist than HOSTING_PULL_REQUESTS_PER_REPOSITORY. */
+  truncated: boolean;
+}
+
+export interface HostingPullRequestScan {
+  /** Most recently updated first. */
+  pullRequests: HostingPullRequest[];
+  repositories: HostingPullRequestRepository[];
+  /** Repositories beyond HOSTING_PULL_REQUEST_REPOSITORIES_MAX, not asked this time. */
+  repositoriesNotChecked: number;
+  fetchedAt: string;
+}
+
+/** Reads the open pull requests of every repository, or of one project's repositories. */
+export const RefreshHostingPullRequestsSchema = z.strictObject({
+  projectId: ProjectIdSchema.optional(),
+});
+export type RefreshHostingPullRequestsInput = z.infer<typeof RefreshHostingPullRequestsSchema>;
+
+const HOSTING_WEB_HOSTS = new Set(Object.values(HOSTING_PROVIDER_HOSTS));
+
+/** An https page on github.com or bitbucket.org, without credentials. */
+export function isHostingWebUrl(value: string): boolean {
+  if (value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      HOSTING_WEB_HOSTS.has(url.hostname) &&
+      url.port === '' &&
+      url.username === '' &&
+      url.password === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const HostingWebUrlSchema = z
+  .string()
+  .max(2048)
+  .refine(isHostingWebUrl, 'Only GitHub and Bitbucket pages can be opened.');
+
+// ---------------------------------------------------------------------------
+// Automatic refresh and review request notices (SDD-024 Task 04 Milestones C and D,
+// PLAN-064). Off by default: the providers are asked without a click only when enabled.
+// ---------------------------------------------------------------------------
+
+export const HOSTING_PULL_REQUEST_REFRESH_INTERVALS = [5, 15, 30, 60] as const;
+export type HostingPullRequestRefreshInterval =
+  (typeof HOSTING_PULL_REQUEST_REFRESH_INTERVALS)[number];
+export const HOSTING_PULL_REQUEST_REFRESH_DEFAULT: HostingPullRequestRefreshInterval = 15;
+/** Back-off after rate limits or unreachable providers stops growing here (minutes). */
+export const HOSTING_PULL_REQUEST_REFRESH_MAX_MINUTES = 60;
+/** Review requests remembered as notified; the oldest are forgotten first. */
+export const HOSTING_PULL_REQUEST_NOTICES_MAX = 2000;
+/** More new review requests than this in one refresh make a single notification. */
+export const HOSTING_PULL_REQUEST_NOTICE_GROUP_OVER = 3;
+
+export const HostingPullRequestSettingsSchema = z.strictObject({
+  autoRefresh: z.boolean(),
+  intervalMinutes: z.union(
+    HOSTING_PULL_REQUEST_REFRESH_INTERVALS.map((minutes) => z.literal(minutes)),
+  ),
+});
+export type HostingPullRequestSettings = z.infer<typeof HostingPullRequestSettingsSchema>;
+
+export interface HostingPullRequestSchedule {
+  settings: HostingPullRequestSettings;
+  /** When the next automatic refresh runs; null when it is off or not scheduled yet. */
+  nextRefreshAt: string | null;
+  /** Minutes until the next refresh; larger than the interval while backing off. */
+  currentDelayMinutes: number | null;
+}

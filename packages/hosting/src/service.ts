@@ -2,8 +2,10 @@ import {
   CheckHostingAccessSchema,
   CreateHostingAccountSchema,
   HOSTING_ACCESS_CHECK_MAX_REMOTES,
+  HOSTING_PULL_REQUEST_REPOSITORIES_MAX,
   HostingAccountIdSchema,
   HostingRemoteRefSchema,
+  RefreshHostingPullRequestsSchema,
   SetHostingRemoteAccountSchema,
   UpdateHostingAccountSchema,
   parseInput,
@@ -12,6 +14,9 @@ import {
   type HostingAccountState,
   type HostingAssignment,
   type HostingProvider,
+  type HostingPullRequest,
+  type HostingPullRequestRepository,
+  type HostingPullRequestScan,
   type HostingRemote,
   type HostingRepositoryScan,
 } from '@atlas/contracts';
@@ -25,6 +30,12 @@ import {
   type HostingServiceDependencies,
 } from './ports.js';
 import {
+  pullRequestTargets,
+  toPullRequest,
+  type HostingIdentity,
+  type PullRequestTarget,
+} from './pull-requests.js';
+import {
   classifyRemote,
   parseRemoteUrl,
   repositoryKey,
@@ -36,23 +47,58 @@ import { resolveSshAlias } from './ssh-config.js';
 /** Remote reads in parallel while scanning projects. */
 const SCAN_CONCURRENCY = 4;
 
-const FAILURE_STATES: Record<HostingApiError['failure'], HostingAccountState> = {
+const FAILURE_STATES = {
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
   PERMISSION_DENIED: 'PERMISSION_DENIED',
   RATE_LIMITED: 'RATE_LIMITED',
   UNREACHABLE: 'UNREACHABLE',
   ERROR: 'ERROR',
+} as const satisfies Record<HostingApiError['failure'], HostingAccountState>;
+type FailureState = (typeof FAILURE_STATES)[keyof typeof FAILURE_STATES];
+interface Failure {
+  state: FailureState;
+  message: string;
+}
+
+/** Repositories read in parallel while refreshing pull requests. */
+const PULL_REQUEST_CONCURRENCY = 4;
+
+const PROVIDER_NAMES: Record<HostingProvider, string> = {
+  GITHUB: 'GitHub',
+  BITBUCKET: 'Bitbucket',
 };
 
 const lower = (value: string) => value.toLowerCase();
 
+type Verification =
+  { identity: HostingIdentity; displayName: string | null } | { failure: Failure };
+
+interface PullRequestReadContext {
+  accounts: Map<string, HostingAccountRecord>;
+  /** One verification per account and refresh, shared by its repositories. */
+  identities: Map<string, Promise<Verification>>;
+  /** Accounts not asked again in this refresh (rate limited or unreachable). */
+  blocked: Set<string>;
+  /**
+   * The last request of each account: one account asks one repository at a time, so a
+   * rate limit stops its other requests; different accounts run in parallel.
+   */
+  turns: Map<string, Promise<unknown>>;
+  pullRequests: HostingPullRequest[];
+}
+
 /**
  * Repositories and hosting accounts of the Pull Request Center (SDD-024 Task 04 Milestone
- * A). Discovery reads Git remotes and the SSH configuration only; the network is used when
- * an account is tested or access is checked, both on request (PLAN-059 Q5).
+ * A) and their open pull requests (Milestone B). Discovery reads Git remotes and the SSH
+ * configuration only; the network is used when an account is tested, access is checked or
+ * pull requests are refreshed, always on request (PLAN-059 Q5, PLAN-062 Q4).
  */
 export class HostingService {
   private scanning: Promise<HostingRepositoryScan> | null = null;
+  /** The pull request refresh in progress and the project it was asked for ('*': all). */
+  private pullRefresh: { key: string; promise: Promise<HostingPullRequestScan> } | null = null;
+  /** Kept in memory only (PLAN-062): pull requests are never stored. */
+  private lastPulls: HostingPullRequestScan | null = null;
 
   constructor(private readonly deps: HostingServiceDependencies) {}
 
@@ -136,24 +182,7 @@ export class HostingService {
         stateMessage: 'No token is stored for this account.',
       };
     } else {
-      try {
-        const user = await this.deps.api.verify(account.provider, credential);
-        updated = {
-          ...account,
-          login: user.login,
-          displayName: user.displayName,
-          state: 'CONNECTED',
-          stateMessage: null,
-        };
-      } catch (error) {
-        const failure = this.failure(error);
-        this.deps.logger.info('Hosting account test failed', {
-          accountId: id,
-          provider: account.provider,
-          failure: failure.state,
-        });
-        updated = { ...account, state: failure.state, stateMessage: failure.message };
-      }
+      updated = this.withVerification(account, await this.verify(account, credential));
     }
     const now = this.now();
     updated = { ...updated, checkedAt: now, updatedAt: now };
@@ -259,6 +288,264 @@ export class HostingService {
       }
     }
     return this.view(scan.skipped, scan.sshConfigFound);
+  }
+
+  /**
+   * Reads the open pull requests of the repositories (SDD-024 Task 04 Milestone B), each
+   * once, with the account FR-004 assigns, at most HOSTING_PULL_REQUEST_REPOSITORIES_MAX per
+   * call. Each account is verified once per call to know who the user is. An account that
+   * hits a rate limit or cannot be reached is not asked again in the same call. A call for
+   * the same scope as the one in progress shares it; another scope waits for it.
+   */
+  async pullRequests(input: unknown): Promise<HostingPullRequestScan> {
+    const { projectId } = parseInput(RefreshHostingPullRequestsSchema, input);
+    const key = projectId ?? '*';
+    while (this.pullRefresh !== null) {
+      if (this.pullRefresh.key === key) return this.pullRefresh.promise;
+      await this.pullRefresh.promise.catch(() => undefined);
+    }
+    const promise = this.readPullRequests(projectId).finally(() => {
+      this.pullRefresh = null;
+    });
+    this.pullRefresh = { key, promise };
+    return promise;
+  }
+
+  /** The last pull requests read in this Engine run; no network access. */
+  lastPullRequests(): HostingPullRequestScan | null {
+    return this.lastPulls;
+  }
+
+  private async readPullRequests(projectId: string | undefined): Promise<HostingPullRequestScan> {
+    const scan = await this.repositories();
+    const accounts = new Map((await this.deps.accounts.list()).map((item) => [item.id, item]));
+    const targets = pullRequestTargets(scan.remotes, projectId);
+    const queue = targets.slice(0, HOSTING_PULL_REQUEST_REPOSITORIES_MAX);
+    const context: PullRequestReadContext = {
+      accounts,
+      identities: new Map(),
+      blocked: new Set(),
+      turns: new Map(),
+      pullRequests: [],
+    };
+    const repositories: HostingPullRequestRepository[] = [];
+    const worker = async () => {
+      for (let target = queue.shift(); target !== undefined; target = queue.shift()) {
+        repositories.push(await this.readTarget(target, context));
+      }
+    };
+    await Promise.all(Array.from({ length: PULL_REQUEST_CONCURRENCY }, worker));
+    const result: HostingPullRequestScan = {
+      pullRequests: context.pullRequests.sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt) ||
+          a.repositoryKey.localeCompare(b.repositoryKey) ||
+          b.number - a.number,
+      ),
+      repositories: repositories.sort((a, b) => a.repositoryKey.localeCompare(b.repositoryKey)),
+      repositoriesNotChecked: Math.max(0, targets.length - HOSTING_PULL_REQUEST_REPOSITORIES_MAX),
+      fetchedAt: this.now(),
+    };
+    this.deps.logger.info('Pull requests refreshed', {
+      repositories: result.repositories.length,
+      failed: result.repositories.filter((item) => item.state !== 'LOADED').length,
+      notChecked: result.repositoriesNotChecked,
+      pullRequests: result.pullRequests.length,
+    });
+    this.lastPulls = result;
+    if (this.deps.onPullRequestsRead !== undefined) {
+      await this.deps
+        .onPullRequestsRead(result)
+        .catch((error: unknown) =>
+          this.deps.logger.warn('Pull request listener failed', { error: describeError(error) }),
+        );
+    }
+    return result;
+  }
+
+  private async readTarget(
+    target: PullRequestTarget,
+    context: PullRequestReadContext,
+  ): Promise<HostingPullRequestRepository> {
+    const { remote } = target;
+    const provider = remote.provider!;
+    const base = {
+      repositoryKey: remote.repositoryKey,
+      provider,
+      owner: remote.owner,
+      name: remote.name,
+      projects: target.projects,
+      accountId: remote.accountId,
+      pullRequestCount: 0,
+      truncated: false,
+    };
+    const result = (
+      state: HostingPullRequestRepository['state'],
+      message: string | null,
+    ): HostingPullRequestRepository => ({ ...base, state, message });
+    const account = remote.accountId === null ? undefined : context.accounts.get(remote.accountId);
+    if (account === undefined) {
+      return remote.ambiguous
+        ? result(
+            'AMBIGUOUS',
+            'Several accounts could read it. Choose one in Repositories or run Check access.',
+          )
+        : result('NO_ACCOUNT', `Add a ${PROVIDER_NAMES[provider]} account in Accounts.`);
+    }
+    const credential = this.credentialOf(account);
+    if (credential === null) return result('NO_CREDENTIAL', 'No token is stored for its account.');
+    const previous = context.turns.get(account.id) ?? Promise.resolve();
+    const turn = previous.then(() =>
+      this.readWithAccount(target, context, account, credential, base, result),
+    );
+    context.turns.set(
+      account.id,
+      turn.catch(() => undefined),
+    );
+    return turn;
+  }
+
+  private async readWithAccount(
+    target: PullRequestTarget,
+    context: PullRequestReadContext,
+    account: HostingAccountRecord,
+    credential: HostingCredential,
+    base: Omit<HostingPullRequestRepository, 'state' | 'message'>,
+    result: (
+      state: HostingPullRequestRepository['state'],
+      message: string | null,
+    ) => HostingPullRequestRepository,
+  ): Promise<HostingPullRequestRepository> {
+    const { remote } = target;
+    const provider = account.provider;
+    if (context.blocked.has(account.id)) {
+      return result(
+        'NOT_ASKED',
+        'Not asked: its account hit a rate limit or could not be reached in this refresh.',
+      );
+    }
+
+    let verification = context.identities.get(account.id);
+    if (verification === undefined) {
+      verification = this.verify(account, credential).then(async (outcome) => {
+        await this.recordVerification(account.id, outcome);
+        return outcome;
+      });
+      context.identities.set(account.id, verification);
+    }
+    const outcome = await verification;
+    if ('failure' in outcome) {
+      this.blockIfTransient(context, account.id, outcome.failure);
+      return result(outcome.failure.state, outcome.failure.message);
+    }
+
+    try {
+      const page = await this.deps.api.pullRequests(
+        provider,
+        credential,
+        remote.owner,
+        remote.name,
+      );
+      if (page === null) {
+        return result(
+          'NOT_FOUND',
+          'Its account cannot see this repository. Run Check access or choose another account.',
+        );
+      }
+      for (const item of page.items) {
+        context.pullRequests.push(toPullRequest(target, account.id, outcome.identity, item));
+      }
+      return {
+        ...base,
+        accountId: account.id,
+        state: 'LOADED',
+        message: null,
+        pullRequestCount: page.items.length,
+        truncated: page.truncated,
+      };
+    } catch (error) {
+      const failure = this.failure(error);
+      this.blockIfTransient(context, account.id, failure);
+      this.deps.logger.info('Pull requests could not be read', {
+        accountId: account.id,
+        provider,
+        failure: failure.state,
+      });
+      return result(failure.state, failure.message);
+    }
+  }
+
+  private blockIfTransient(context: PullRequestReadContext, accountId: string, failure: Failure) {
+    if (failure.state === 'RATE_LIMITED' || failure.state === 'UNREACHABLE') {
+      context.blocked.add(accountId);
+    }
+  }
+
+  /** Asks the provider who the token belongs to; never throws. */
+  private async verify(
+    account: HostingAccountRecord,
+    credential: HostingCredential,
+  ): Promise<Verification> {
+    try {
+      const user = await this.deps.api.verify(account.provider, credential);
+      return {
+        identity: { userId: user.userId, login: user.login },
+        displayName: user.displayName,
+      };
+    } catch (error) {
+      const failure = this.failure(error);
+      this.deps.logger.info('Hosting account verification failed', {
+        accountId: account.id,
+        provider: account.provider,
+        failure: failure.state,
+      });
+      return { failure };
+    }
+  }
+
+  private withVerification(
+    account: HostingAccountRecord,
+    outcome: Verification,
+  ): HostingAccountRecord {
+    if ('failure' in outcome) {
+      return { ...account, state: outcome.failure.state, stateMessage: outcome.failure.message };
+    }
+    return {
+      ...account,
+      login: outcome.identity.login,
+      displayName: outcome.displayName,
+      state: 'CONNECTED',
+      stateMessage: null,
+    };
+  }
+
+  /**
+   * A refresh is also a connection test: the account shows what the provider answered.
+   * The record is read again so a concurrent edit is not overwritten, and written only
+   * when something changed.
+   */
+  private async recordVerification(accountId: string, outcome: Verification): Promise<void> {
+    try {
+      const current = await this.deps.accounts.get(accountId);
+      if (current === null) return;
+      const updated = this.withVerification(current, outcome);
+      if (
+        updated.state === current.state &&
+        updated.stateMessage === current.stateMessage &&
+        updated.login === current.login &&
+        updated.displayName === current.displayName
+      ) {
+        return;
+      }
+      const now = this.now();
+      await this.deps.accounts.update({ ...updated, checkedAt: now, updatedAt: now });
+    } catch (error) {
+      // The account state is a side effect; the pull requests are still read.
+      this.deps.logger.warn('Hosting account state could not be recorded', {
+        accountId,
+        error: describeError(error),
+      });
+    }
   }
 
   private async scan(): Promise<HostingRepositoryScan> {
@@ -463,7 +750,7 @@ export class HostingService {
     return token === null ? null : { email: account.email, token };
   }
 
-  private failure(error: unknown): { state: HostingAccountState; message: string } {
+  private failure(error: unknown): Failure {
     if (error instanceof HostingApiError) {
       return { state: FAILURE_STATES[error.failure], message: error.message };
     }

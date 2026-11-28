@@ -6,7 +6,8 @@ import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 
-// SDD-024 Task 04 Milestone A: hosting accounts and repositories, against a fake GitHub API.
+// SDD-024 Task 04 Milestone A: hosting accounts and repositories, and Milestone B: open pull
+// requests, against a fake GitHub API.
 
 const navigate = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name }).click();
@@ -24,7 +25,8 @@ async function stubSecretStore(app: ElectronApplication, available: boolean) {
   }, available);
 }
 
-function fakeGitHub() {
+/** `reviewAll` asks ana to review every pull request (a new request appears). */
+function fakeGitHub(state = { reviewAll: false }) {
   const server = http.createServer((req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /, '');
     const send = (status: number, body: unknown) => {
@@ -33,8 +35,31 @@ function fakeGitHub() {
     };
     if (token !== 'ghp_good' && token !== 'ghp_other')
       return send(401, { message: 'Bad credentials' });
-    if (req.url === '/user') return send(200, { login: token === 'ghp_good' ? 'ana' : 'bia' });
-    if (req.url === '/repos/acme/site' && token === 'ghp_good') return send(200, {});
+    const url = req.url?.split('?')[0];
+    if (url === '/user') {
+      return send(200, token === 'ghp_good' ? { id: 1, login: 'ana' } : { id: 2, login: 'bia' });
+    }
+    if (url === '/repos/acme/site' && token === 'ghp_good') return send(200, {});
+    if (url === '/repos/acme/site/pulls' && token === 'ghp_good') {
+      const pull = (number: number, title: string, author: string, reviewers: string[]) => ({
+        number,
+        title,
+        html_url: `https://github.com/acme/site/pull/${number}`,
+        user: { id: author === 'ana' ? 1 : 3, login: author },
+        head: { ref: `feature/${number}` },
+        base: { ref: 'main' },
+        created_at: '2026-10-01T00:00:00Z',
+        updated_at: `2026-10-0${number}T00:00:00Z`,
+        requested_reviewers: (state.reviewAll && author !== 'ana' ? ['ana'] : reviewers).map(
+          (login) => ({ id: login === 'ana' ? 1 : 4, login }),
+        ),
+      });
+      return send(200, [
+        pull(3, 'Review the checkout', 'carl', ['ana']),
+        pull(2, 'My landing page', 'ana', ['dora']),
+        pull(1, 'Someone else', 'carl', []),
+      ]);
+    }
     return send(404, { message: 'Not Found' });
   });
   return server;
@@ -63,6 +88,7 @@ test('connects GitHub accounts and assigns them to project remotes', async ({ at
     await stubSecretStore(app, true);
     await navigate(page, 'Pull requests');
     const view = page.getByTestId('pull-requests-view');
+    await view.getByRole('tab', { name: 'Repositories' }).click();
     const remotes = view.getByTestId('hosting-remote');
     await expect(remotes).toHaveCount(3);
     await expect(remotes.filter({ hasText: 'mirror' })).toContainText('Other host');
@@ -146,6 +172,10 @@ test('does not accept tokens without a secret store', async ({ atlas }) => {
   await stubSecretStore(app, false);
   await navigate(page, 'Pull requests');
   const view = page.getByTestId('pull-requests-view');
+  // Without an account, the pull request list points to Accounts.
+  await expect(view.getByText('Connect an account')).toBeVisible();
+  await expect(view.getByTestId('pull-requests-refresh')).toBeDisabled();
+  await view.getByRole('tab', { name: 'Repositories' }).click();
   await expect(view.getByText('No Git remotes found')).toBeVisible();
   await view.getByRole('tab', { name: 'Accounts' }).click();
   await view.getByRole('button', { name: 'Refresh accounts and repositories' }).click();
@@ -153,4 +183,109 @@ test('does not accept tokens without a secret store', async ({ atlas }) => {
     'tokens cannot be encrypted',
   );
   await expect(view.getByTestId('hosting-add-account')).toBeDisabled();
+});
+
+test('lists open pull requests grouped for the account, only when asked', async ({ atlas }) => {
+  let pullRequestCalls = 0;
+  const state = { reviewAll: false };
+  const server = fakeGitHub(state);
+  server.prependListener('request', (req) => {
+    if (req.url?.includes('/pulls')) pullRequestCalls++;
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const apiUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd });
+    const site = atlas.workspace('site');
+    git(site, 'init', '-q');
+    git(site, 'remote', 'add', 'origin', 'https://github.com/acme/site.git');
+    const hidden = atlas.workspace('hidden');
+    git(hidden, 'init', '-q');
+    git(hidden, 'remote', 'add', 'origin', 'https://github.com/acme/hidden.git');
+    atlas.cli('project', 'add', site);
+    atlas.cli('project', 'add', hidden);
+
+    const { app, page } = await atlas.launch({ env: { ATLAS_GITHUB_API_URL: apiUrl } });
+    await stubSecretStore(app, true);
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as { openedUrls?: string[] }).openedUrls = opened;
+      shell.openExternal = async (url: string) => void opened.push(url);
+    });
+    await navigate(page, 'Pull requests');
+    const view = page.getByTestId('pull-requests-view');
+    await view.getByRole('tab', { name: 'Accounts' }).click();
+    await view.getByTestId('hosting-add-account').click();
+    const dialog = page.getByTestId('hosting-account-dialog');
+    await dialog.getByLabel('Name').fill('Work');
+    await dialog.getByLabel('Personal access token').fill('ghp_good');
+    await dialog.getByRole('button', { name: /Save and test/ }).click();
+    await expect(dialog).toBeHidden();
+
+    // Nothing is asked until the user refreshes (PLAN-062 Q4).
+    await view.getByRole('tab', { name: 'Pull requests' }).click();
+    await expect(view.getByText('Not read yet')).toBeVisible();
+    expect(pullRequestCalls).toBe(0);
+    await view.getByTestId('pull-requests-refresh').click();
+
+    const group = (relation: string) => view.getByTestId(`pull-requests-group-${relation}`);
+    await expect(group('REVIEW_REQUESTED')).toContainText('Review the checkout');
+    await expect(group('REVIEW_REQUESTED')).toContainText('(1)');
+    await expect(group('AUTHORED')).toContainText('My landing page');
+    await expect(group('AUTHORED')).toContainText('Review pending: dora');
+    await expect(group('OTHER')).toContainText('Someone else');
+    await expect(view.getByTestId('pull-requests-problems')).toContainText('acme/hidden');
+    await expect(view.getByTestId('pull-requests-problems')).toContainText('No access');
+    expect(pullRequestCalls).toBe(2);
+
+    await view.getByTestId('pull-requests-filter').fill('landing');
+    await expect(view.getByTestId('pull-request')).toHaveCount(1);
+    await view.getByTestId('pull-request-open').click();
+    await expect
+      .poll(() => app.evaluate(() => (globalThis as { openedUrls?: string[] }).openedUrls))
+      .toEqual(['https://github.com/acme/site/pull/2']);
+
+    // The last result comes back from Engine memory without asking again.
+    await view.getByRole('tab', { name: 'Repositories' }).click();
+    await view.getByRole('tab', { name: 'Pull requests' }).click();
+    await expect(view.getByTestId('pull-request')).toHaveCount(3);
+    expect(pullRequestCalls).toBe(2);
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await expect(
+      nav.getByRole('button', { name: /1 pull request waits for your review/ }),
+    ).toBeVisible();
+
+    // Milestones C and D: turning the automatic refresh on reads at once and records what is
+    // already pending without a notification; a new request is then notified once.
+    const auto = view.getByTestId('pull-requests-auto-refresh');
+    await expect(auto).toContainText('Off');
+    await auto.getByRole('checkbox', { name: 'Refresh automatically every' }).click();
+    await expect(view.getByTestId('pull-requests-next-refresh')).toContainText('Next refresh');
+    await expect.poll(() => pullRequestCalls).toBe(4);
+    await expect(page.getByTestId('notifications-button')).toHaveAccessibleName('Notifications');
+
+    state.reviewAll = true;
+    await view.getByTestId('pull-requests-refresh').click();
+    const toast = page.getByTestId('toast').filter({ hasText: 'Review requested: Someone else' });
+    await expect(toast).toBeVisible();
+    await expect(
+      nav.getByRole('button', { name: /2 pull requests wait for your review/ }),
+    ).toBeVisible();
+    await view.getByTestId('pull-requests-refresh').click();
+    await expect.poll(() => pullRequestCalls).toBe(8);
+    await expect(page.getByTestId('notifications-button')).toHaveAccessibleName(
+      'Notifications (1 unread)',
+    );
+
+    // The notification leads to the Pull requests view.
+    await navigate(page, 'Projects');
+    await page.getByTestId('notifications-button').click();
+    await page
+      .getByTestId('notification-center')
+      .getByRole('button', { name: /^Review requested: Someone else/ })
+      .click();
+    await expect(page.getByTestId('pull-requests-view')).toBeVisible();
+  } finally {
+    server.close();
+  }
 });

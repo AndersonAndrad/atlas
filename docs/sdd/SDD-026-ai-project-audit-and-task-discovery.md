@@ -595,6 +595,9 @@ Teams follow their task when a project is removed.
 - No parallel members, no worktrees, no conflict resolution.
 - Tasks created from audits do not exist yet (Task 01 Milestone C). The action works for any
   open shared-context task.
+  - Amendment 2026-11-28 (PLAN-063): this limitation is superseded. PLAN-056 delivered the
+    task creation of Milestone C (see "Tasks from findings (FR-012)"), and Execute with ATLAS
+    runs those tasks like any other open shared-context task.
 - Opening the proposal of a project registers it in Preflight, as opening the Preflight view
   does, so that its profiles can be listed.
 - Tested with a fake CLI only. A manual check with real Claude Code and Codex is pending.

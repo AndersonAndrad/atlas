@@ -87,7 +87,12 @@ import type {
   PreflightWorkspace,
   PreflightWorkspaceDetails,
 } from './preflight.js';
-import type { NotificationList, NotificationListQuery } from './notification.js';
+import type {
+  AtlasNotification,
+  NotificationList,
+  NotificationListQuery,
+  NotificationPreferences,
+} from './notification.js';
 import type {
   CheckNoteLinksInput,
   CreateNoteInput,
@@ -131,9 +136,13 @@ import type {
   CreateHostingAccountInput,
   HostingAccount,
   HostingCredentialStoreStatus,
+  HostingPullRequestScan,
+  HostingPullRequestSchedule,
+  HostingPullRequestSettings,
   HostingRemote,
   HostingRemoteRef,
   HostingRepositoryScan,
+  RefreshHostingPullRequestsInput,
   SaveHostingCredentialInput,
   SetHostingRemoteAccountInput,
   UpdateHostingAccountInput,
@@ -493,6 +502,8 @@ export const IPC_CHANNELS = {
   notificationsMarkAllRead: 'atlas:notifications:mark-all-read',
   notificationsRemove: 'atlas:notifications:remove',
   notificationsClear: 'atlas:notifications:clear',
+  notificationsPreferences: 'atlas:notifications:preferences',
+  notificationsSetPreferences: 'atlas:notifications:set-preferences',
   jobsCreate: 'atlas:jobs:create',
   jobsList: 'atlas:jobs:list',
   jobsGet: 'atlas:jobs:get',
@@ -536,6 +547,11 @@ export const IPC_CHANNELS = {
   hostingSetRemoteAccount: 'atlas:hosting:set-remote-account',
   hostingDismissRemote: 'atlas:hosting:dismiss-remote',
   hostingCheckAccess: 'atlas:hosting:check-access',
+  hostingPullRequests: 'atlas:hosting:pull-requests',
+  hostingLastPullRequests: 'atlas:hosting:last-pull-requests',
+  hostingOpenPullRequest: 'atlas:hosting:open-pull-request',
+  hostingPullRequestSchedule: 'atlas:hosting:pull-request-schedule',
+  hostingSetPullRequestSettings: 'atlas:hosting:set-pull-request-settings',
   httpCollections: 'atlas:http:collections',
   httpCreateCollection: 'atlas:http:create-collection',
   httpUpdateCollection: 'atlas:http:update-collection',
@@ -657,6 +673,8 @@ export const IPC_EVENT_CHANNELS = {
   sessionChanged: 'atlas:sessions:changed',
   appCommand: 'atlas:app:command',
   engineRestarted: 'atlas:engine:restarted',
+  /** A system notification was clicked; the window opens what it refers to. */
+  notificationActivated: 'atlas:notifications:activated',
 } as const;
 
 export type { SessionChangedEvent } from './session.js';
@@ -1042,6 +1060,13 @@ export interface AtlasApi {
     remove(id: string): Promise<IpcResult<null>>;
     /** Deletes every notification. */
     clear(): Promise<IpcResult<null>>;
+    /** System notification preferences (SDD-009 Milestone B). */
+    preferences(): Promise<IpcResult<NotificationPreferences>>;
+    setPreferences(
+      preferences: NotificationPreferences,
+    ): Promise<IpcResult<NotificationPreferences>>;
+    /** A system notification was clicked; the window is already in front. */
+    onActivated(listener: (notification: AtlasNotification) => void): Unsubscribe;
   };
   /**
    * Background jobs (SDD-012 Milestone A); changes arrive as `jobs` events. Jobs run in
@@ -1129,6 +1154,19 @@ export interface AtlasApi {
     dismissRemote(input: HostingRemoteRef): Promise<IpcResult<null>>;
     /** Asks the providers which accounts can read each repository (explicit only). */
     checkAccess(input: CheckHostingAccessInput): Promise<IpcResult<HostingRepositoryScan>>;
+    /** Reads the open pull requests from the providers (Milestone B, explicit only). */
+    pullRequests(
+      input: RefreshHostingPullRequestsInput,
+    ): Promise<IpcResult<HostingPullRequestScan>>;
+    /** The last pull requests read in this Engine run, without network; null before any. */
+    lastPullRequests(): Promise<IpcResult<HostingPullRequestScan | null>>;
+    /** Opens a GitHub or Bitbucket page in the browser; other addresses are refused. */
+    openPullRequest(url: string): Promise<IpcResult<null>>;
+    /** The automatic refresh settings and when it runs next (Milestone C). */
+    pullRequestSchedule(): Promise<IpcResult<HostingPullRequestSchedule>>;
+    setPullRequestSettings(
+      settings: HostingPullRequestSettings,
+    ): Promise<IpcResult<HostingPullRequestSchedule>>;
   };
   /**
    * API Workbench (SDD-014 Milestone A). Requests run in the Engine, never in the window;

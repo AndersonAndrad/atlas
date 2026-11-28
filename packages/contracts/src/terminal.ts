@@ -249,8 +249,11 @@ export type TerminalEvent =
   | { type: 'project-git'; state: ProjectGitState }
   /** Progress or outcome of a Git operation started by any client. */
   | { type: 'git-operation'; operation: GitOperation }
-  /** Notifications changed; `created` is set when one was just published (for a toast). */
-  | { type: 'notifications'; created: AtlasNotification | null }
+  /**
+   * Notifications changed; `created` is set when one was just published (for a toast and
+   * a system notification), with its grouping key (SDD-009 Milestone B).
+   */
+  | { type: 'notifications'; created: AtlasNotification | null; dedupeKey?: string | null }
   /** The LLM open in a terminal, or its account's usage, may have changed (PLAN-031). */
   | { type: 'llm-usage' }
   /** Project Hub notes changed in any client (SDD-010). */
@@ -276,7 +279,12 @@ export type TerminalEvent =
   /** A project audit was queued or changed (SDD-026); carries the new state. */
   | { type: 'audit'; audit: ProjectAudit }
   /** An ATLAS team execution was approved or changed (SDD-026 Task 02). */
-  | { type: 'team-execution'; execution: TeamExecution };
+  | { type: 'team-execution'; execution: TeamExecution }
+  /**
+   * Open pull requests were read again, by hand or automatically (SDD-024 Task 04
+   * Milestone C); clients reload the last result.
+   */
+  | { type: 'pull-requests' };
 
 export const TERMINAL_FONT_FAMILIES = ['system', 'menlo', 'sf-mono', 'monaco', 'courier'] as const;
 export type TerminalFontFamily = (typeof TERMINAL_FONT_FAMILIES)[number];

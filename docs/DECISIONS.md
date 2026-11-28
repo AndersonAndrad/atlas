@@ -944,3 +944,84 @@ superseded decisions are marked, not deleted.
   - A completed job can leave a merge in progress, shown by the merge banner.
   - `mode` in pull requests is optional and ignored, so stored jobs and older clients stay
     valid.
+
+## ADR-074 — Pull requests are read on request and kept in Engine memory (PLAN-062)
+
+- **Context**: SDD-024 Task 04 Milestone B lists the open pull requests of the registered
+  projects' repositories. Milestone A decided that the network is used only on request
+  (PLAN-059 Q5); synchronization and notifications belong to Milestones C and D.
+- **Decision**:
+  - `hosting.pullRequests` asks the providers only when the user refreshes: each repository
+    once, with the account FR-004 assigns, at most 50 repositories and 50 open pull
+    requests (the most recently updated) per repository.
+  - Each account is verified once per refresh (`GET /user`) to know the user's stable id
+    (GitHub `id`, Bitbucket `uuid`); the answer is recorded on the account like a test.
+  - One account asks one repository at a time, so a rate limit or an unreachable provider
+    stops its other requests; different accounts run in parallel.
+  - The result is kept in Engine memory (`hosting.lastPullRequests`) and never stored.
+  - Pull request list answers may be up to 5 MB; other provider answers keep the 1 MB limit.
+  - Pages open in the browser only when they are https pages on `github.com` or
+    `bitbucket.org`, checked again by the main process.
+- **Alternatives**: a stored snapshot refreshed by background jobs (rejected for now: a
+  migration and unrequested provider traffic; it is Milestone C); GitHub search
+  (`review-requested:@me`, rejected: GitHub only and not limited to registered projects);
+  the `gh` CLI (rejected: GitHub only and another authentication).
+- **Consequences**:
+  - No schema change.
+  - After a restart the list is empty until the next refresh.
+  - Review requests to GitHub teams are shown but not counted as the user's.
+  - Approval states of reviewers are not shown; Bitbucket reviewers who already approved or
+    asked for changes are left out of the pending list.
+
+## ADR-075 — Automatic pull request refresh is opt-in, in the Engine host, with notices in settings (PLAN-064)
+
+- **Context**: SDD-024 Task 04 Milestones C (synchronization) and D (notifications). ADR-074
+  kept provider traffic explicit; users also want to hear about review requests without
+  opening the view.
+- **Decision**:
+  - A timer in the desktop Engine host runs the Milestone B refresh every 5, 15, 30 or 60
+    minutes, only after the user turns it on (off by default, 15 minutes when first turned
+    on). Turning it on reads at once.
+  - After a refresh with rate-limited or unreachable repositories, or a failed refresh, the
+    delay doubles up to 60 minutes; the next clean refresh restores the interval.
+  - While it is on, every refresh (automatic or by hand) compares the review requests for the
+    user with the ones already notified. New ones become `ACTION_REQUIRED` notifications of
+    the new category `PULL_REQUEST` with the internal action `pull-requests`; more than three
+    at once make one notification. The first refresh after turning it on only records them.
+  - Notified requests are kept in application settings (`hosting.pullRequests.notices`, at
+    most 2000, oldest forgotten first). A request withdrawn from a repository that was read
+    is forgotten, so asking again notifies again; repositories that failed keep theirs.
+  - Each refresh emits the `pull-requests` client event, so windows reload the last result
+    and the navigation count.
+- **Alternatives**: scheduling through background jobs (rejected: scheduling is SDD-012
+  Milestone B, not built); provider webhooks (rejected: needs a public endpoint); a table for
+  notified requests (rejected: a migration for a bounded list); reusing the `GIT` category
+  (rejected: pull request notices should be told apart and later configured on their own).
+- **Consequences**:
+  - No schema change. Version 0.48.0 shows `PULL_REQUEST` notifications without a label.
+  - Nothing runs while the app is closed; the next start resumes the schedule.
+  - With 50 repositories every 5 minutes an account makes about 600 requests an hour.
+
+## ADR-076 — System notifications come from the main process for high priority only (PLAN-065)
+
+- **Context**: SDD-009 Milestone B. The notification center only shows toasts inside the
+  window, so action required and errors went unseen while ATLAS was in the background.
+- **Decision**:
+  - The desktop main process watches the Engine's `notifications` events and shows an
+    Electron `Notification` for high priority notifications (action required, errors) while
+    the window is not in front, unless the user turned them off.
+  - Priority is derived from the notification type; nothing new is stored.
+  - Publishers may pass a `dedupeKey`; within 60 seconds, notifications with the same key
+    replace each other with a count. The key travels with the event and is not stored.
+  - Clicking brings the window to the front and asks the renderer to open the target through
+    the existing notification action handling.
+  - Preferences (`systemNotifications`, `hideContent`) live in application settings.
+- **Alternatives**: the HTML5 `Notification` in the renderer (rejected: no control over
+  window focus and restore, and it depends on the renderer being loaded); `node-notifier`
+  (rejected: a new native dependency for what Electron provides); a stored priority or
+  dedupe column (rejected: a migration for values derived from the type or used only at
+  publication).
+- **Consequences**:
+  - No schema change.
+  - The system notification itself is checked manually, per platform.
+  - Content can appear on a lock screen unless **Hide content** is on.

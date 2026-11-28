@@ -1,3 +1,4 @@
+import type { HostingPullRequestScan } from '@atlas/contracts';
 import { isAtlasError, noopLogger } from '@atlas/shared';
 import {
   HostingApiError,
@@ -10,6 +11,7 @@ import {
   type HostingAccessRecord,
   type HostingAccountRecord,
   type HostingApi,
+  type HostingApiPullRequest,
   type HostingRemoteRecord,
 } from '@atlas/hosting';
 import { describe, expect, it, vi } from 'vitest';
@@ -127,7 +129,10 @@ function fakes(options: { remotes?: Record<string, { name: string; fetchUrl: str
   const remotes = new Map<string, HostingRemoteRecord>();
   const access = new Map<string, HostingAccessRecord>();
   const credentials = new Map<string, string>();
+  const accountStore = { failUpdates: false };
+  let listener: ((scan: HostingPullRequestScan) => Promise<void>) | undefined;
   let id = 0;
+  const pullPages: Record<string, { items: HostingApiPullRequest[]; truncated: boolean }> = {};
   const projectRemotes = options.remotes ?? {
     '/api': [{ name: 'origin', fetchUrl: 'git@github-work:acme/api.git' }],
     '/web': [
@@ -138,11 +143,21 @@ function fakes(options: { remotes?: Record<string, { name: string; fetchUrl: str
   const api: HostingApi = {
     verify: vi.fn(async (_provider, credential) => {
       if (credential.token === 'bad') throw new HostingApiError('INVALID_CREDENTIALS', 'Rejected.');
-      return { login: `user-${credential.token}`, displayName: null };
+      if (credential.token === 'down') throw new HostingApiError('UNREACHABLE', 'Down.');
+      return {
+        login: `user-${credential.token}`,
+        displayName: null,
+        userId: `id-${credential.token}`,
+      };
     }),
     repositoryAccess: vi.fn(async (_provider, credential, owner) => {
       if (credential.token === 'limited') throw new HostingApiError('RATE_LIMITED', 'Slow down.');
       return credential.token === `can-${owner}` ? 'ACCESSIBLE' : 'NOT_FOUND';
+    }),
+    pullRequests: vi.fn(async (_provider, credential, owner, name) => {
+      if (credential.token === 'limited') throw new HostingApiError('RATE_LIMITED', 'Slow down.');
+      if (credential.token === 'hidden') return null;
+      return pullPages[`${owner}/${name}`] ?? { items: [], truncated: false };
     }),
   };
   const service = new HostingService({
@@ -150,7 +165,10 @@ function fakes(options: { remotes?: Record<string, { name: string; fetchUrl: str
       list: async () => [...accounts.values()],
       get: async (key) => accounts.get(key) ?? null,
       insert: async (record) => void accounts.set(record.id, record),
-      update: async (record) => void accounts.set(record.id, record),
+      update: async (record) => {
+        if (accountStore.failUpdates) throw new Error('disk full');
+        accounts.set(record.id, record);
+      },
       remove: async (key) => {
         accounts.delete(key);
         for (const record of remotes.values()) {
@@ -196,8 +214,19 @@ function fakes(options: { remotes?: Record<string, { name: string; fetchUrl: str
     clock: { now: () => new Date('2026-10-28T12:00:00.000Z') },
     generateId: () => `00000000-0000-4000-8000-${String(++id).padStart(12, '0')}`,
     logger: noopLogger,
+    onPullRequestsRead: async (scan) => listener?.(scan),
   });
-  return { service, credentials, api, projectRemotes };
+  return {
+    service,
+    credentials,
+    api,
+    projectRemotes,
+    pullPages,
+    accountStore,
+    setListener: (next: typeof listener) => {
+      listener = next;
+    },
+  };
 }
 
 describe('HostingService (SDD-024 Task 04 Milestone A)', () => {
@@ -359,5 +388,182 @@ describe('HostingService (SDD-024 Task 04 Milestone A)', () => {
     await expect(
       service.createAccount({ provider: 'GITHUB', label: 'C', sshAliases: ['bad alias*'] }),
     ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+});
+
+function pull(
+  number: number,
+  overrides: Partial<HostingApiPullRequest> = {},
+): HostingApiPullRequest {
+  return {
+    number,
+    title: `Change ${number}`,
+    url: `https://github.com/acme/api/pull/${number}`,
+    author: { id: 'id-someone', login: 'someone', displayName: null },
+    sourceBranch: `feature/${number}`,
+    targetBranch: 'main',
+    draft: false,
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: `2026-10-${String(number).padStart(2, '0')}T00:00:00.000Z`,
+    reviewers: [],
+    teamReviewers: [],
+    ...overrides,
+  };
+}
+
+describe('HostingService pull requests (SDD-024 Task 04 Milestone B)', () => {
+  it('reads each repository once with its account and groups by relation', async () => {
+    const { service, credentials, api, pullPages } = fakes({
+      remotes: {
+        '/api': [{ name: 'origin', fetchUrl: 'https://github.com/acme/api.git' }],
+        '/web': [
+          { name: 'origin', fetchUrl: 'git@github.com:Acme/API.git' },
+          { name: 'other', fetchUrl: 'https://github.com/acme/web.git' },
+        ],
+      },
+    });
+    const account = await service.createAccount({ provider: 'GITHUB', label: 'Work' });
+    credentials.set(account.id, 'me');
+    pullPages['acme/api'] = {
+      items: [
+        pull(3, { author: { id: 'id-me', login: 'someone-renamed', displayName: null } }),
+        pull(5, { reviewers: [{ id: 'id-me', login: 'me', displayName: 'Me' }] }),
+        pull(4),
+      ],
+      truncated: true,
+    };
+    // The same repository through another project and URL form.
+    pullPages['Acme/API'] = pullPages['acme/api'];
+
+    const scan = await service.pullRequests({});
+    expect(api.pullRequests).toHaveBeenCalledTimes(2);
+    expect(api.verify).toHaveBeenCalledTimes(1);
+    expect(scan.pullRequests.map((item) => [item.number, item.relation])).toEqual([
+      [5, 'REVIEW_REQUESTED'],
+      [4, 'OTHER'],
+      [3, 'AUTHORED'],
+    ]);
+    const shared = scan.repositories.find((item) => item.name.toLowerCase() === 'api')!;
+    expect(shared).toMatchObject({ state: 'LOADED', pullRequestCount: 3, truncated: true });
+    expect(shared.projects.map((project) => project.projectName).sort()).toEqual(['api', 'web']);
+    expect(scan.repositories.find((item) => item.name === 'web')).toMatchObject({
+      state: 'LOADED',
+      pullRequestCount: 0,
+    });
+    expect(service.lastPullRequests()).toEqual(scan);
+  });
+
+  it('explains repositories it could not read and never asks a blocked account twice', async () => {
+    const { service, credentials, api } = fakes({
+      remotes: {
+        '/api': [
+          { name: 'origin', fetchUrl: 'https://github.com/acme/one.git' },
+          { name: 'two', fetchUrl: 'https://github.com/acme/two.git' },
+          { name: 'bb', fetchUrl: 'https://bitbucket.org/team/repo.git' },
+        ],
+        '/web': [{ name: 'origin', fetchUrl: 'https://github.com/acme/three.git' }],
+      },
+    });
+    const account = await service.createAccount({ provider: 'GITHUB', label: 'Work' });
+    const empty = await service.pullRequests({});
+    expect(empty.repositories.map((item) => [item.name, item.state])).toEqual([
+      ['repo', 'NO_ACCOUNT'],
+      ['one', 'NO_CREDENTIAL'],
+      ['three', 'NO_CREDENTIAL'],
+      ['two', 'NO_CREDENTIAL'],
+    ]);
+    expect(api.verify).not.toHaveBeenCalled();
+
+    credentials.set(account.id, 'limited');
+    const limited = await service.pullRequests({});
+    expect(api.pullRequests).toHaveBeenCalledTimes(1);
+    expect(
+      limited.repositories
+        .filter((item) => item.provider === 'GITHUB')
+        .map((item) => item.state)
+        .sort(),
+    ).toEqual(['NOT_ASKED', 'NOT_ASKED', 'RATE_LIMITED']);
+
+    credentials.set(account.id, 'hidden');
+    const hidden = await service.pullRequests({ projectId: OTHER });
+    expect(hidden.repositories).toEqual([
+      expect.objectContaining({ name: 'three', state: 'NOT_FOUND' }),
+    ]);
+
+    await service.createAccount({ provider: 'GITHUB', label: 'Personal' });
+    const ambiguous = await service.pullRequests({ projectId: OTHER });
+    expect(ambiguous.repositories[0]).toMatchObject({ state: 'AMBIGUOUS', accountId: null });
+  });
+
+  it('records the verification on the account, keeping concurrent edits', async () => {
+    const { service, credentials } = fakes();
+    const account = await service.createAccount({ provider: 'GITHUB', label: 'Work' });
+    credentials.set(account.id, 'down');
+    const scan = await service.pullRequests({});
+    // The second repository of the account is not asked once it could not be reached.
+    expect(scan.repositories.map((item) => item.state).sort()).toEqual([
+      'NOT_ASKED',
+      'UNREACHABLE',
+    ]);
+    let [stored] = await service.accounts();
+    expect(stored).toMatchObject({ state: 'UNREACHABLE', label: 'Work' });
+
+    await service.updateAccount({ accountId: account.id, label: 'Renamed' });
+    credentials.set(account.id, 'ok');
+    await service.pullRequests({});
+    [stored] = await service.accounts();
+    expect(stored).toMatchObject({ state: 'CONNECTED', login: 'user-ok', label: 'Renamed' });
+  });
+
+  it('still reads pull requests when the account state cannot be recorded', async () => {
+    const { service, credentials, api, accountStore } = fakes();
+    const account = await service.createAccount({ provider: 'GITHUB', label: 'Work' });
+    credentials.set(account.id, 'ok');
+    accountStore.failUpdates = true;
+    const scan = await service.pullRequests({});
+    expect(scan.repositories.every((item) => item.state === 'LOADED')).toBe(true);
+    expect(api.pullRequests).toHaveBeenCalled();
+  });
+
+  it('shares a refresh of the same scope and validates its input', async () => {
+    const { service, credentials, api } = fakes();
+    const account = await service.createAccount({ provider: 'GITHUB', label: 'Work' });
+    credentials.set(account.id, 'ok');
+    const [first, second] = await Promise.all([service.pullRequests({}), service.pullRequests({})]);
+    expect(first).toBe(second);
+    expect(api.verify).toHaveBeenCalledTimes(1);
+    await expect(service.pullRequests({ projectId: 'nope' })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+    });
+    await expect(service.pullRequests({ extra: true })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+    });
+  });
+
+  it('reports every refresh to its listener, whose failure does not fail the refresh', async () => {
+    const { service, credentials, setListener } = fakes();
+    const account = await service.createAccount({ provider: 'GITHUB', label: 'Work' });
+    credentials.set(account.id, 'ok');
+    const seen: number[] = [];
+    setListener(async (scan) => {
+      seen.push(scan.repositories.length);
+      throw new Error('listener broke');
+    });
+    const scan = await service.pullRequests({});
+    expect(seen).toEqual([scan.repositories.length]);
+  });
+
+  it('asks at most 50 repositories per refresh', async () => {
+    const remotes = Array.from({ length: 53 }, (_, index) => ({
+      name: `r${index}`,
+      fetchUrl: `https://github.com/acme/repo-${String(index).padStart(2, '0')}.git`,
+    }));
+    const { service, credentials, api } = fakes({ remotes: { '/api': remotes } });
+    const account = await service.createAccount({ provider: 'GITHUB', label: 'Work' });
+    credentials.set(account.id, 'ok');
+    const scan = await service.pullRequests({});
+    expect(api.pullRequests).toHaveBeenCalledTimes(50);
+    expect(scan.repositories).toHaveLength(50);
+    expect(scan.repositoriesNotChecked).toBe(3);
   });
 });

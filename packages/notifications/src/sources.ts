@@ -77,6 +77,8 @@ export function gitOperationNotification(
     type: conflict ? 'ACTION_REQUIRED' : 'ERROR',
     title: conflict ? `${outcome.failed}: resolve the conflicts` : outcome.failed,
     message: operation.error?.message ?? 'The operation did not complete.',
+    // Repeated failures of the same operation are one system notification (SDD-009 B).
+    dedupeKey: `git-failed:${operation.kind}:${operation.repositoryRoot}`,
   };
 }
 

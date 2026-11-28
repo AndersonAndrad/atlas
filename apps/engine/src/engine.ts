@@ -132,7 +132,7 @@ import {
 import { NotesService } from '@atlas/notes';
 import { JobService } from '@atlas/jobs';
 import { DockerService } from '@atlas/docker';
-import { HostingService } from '@atlas/hosting';
+import { HostingService, PullRequestWatcher } from '@atlas/hosting';
 import { HttpHostingApi, hostingApiOverrides } from './adapters/hosting-api.js';
 import { FileSshConfigSource } from './adapters/ssh-config-reader.js';
 import { DockerCliRunner } from './adapters/docker-cli.js';
@@ -241,6 +241,8 @@ export interface Engine {
   readonly docker: DockerService;
   /** Hosting accounts and repositories of the Pull Request Center (SDD-024 Task 04). */
   readonly hosting: HostingService;
+  /** Automatic pull request refresh and review request notices (SDD-024 Task 04 C, D). */
+  readonly pullRequestWatcher: PullRequestWatcher;
   /**
    * Hosting tokens for this run, handed over by the desktop main process, which keeps them
    * encrypted (FR-020). Never persisted, logged or returned by any method.
@@ -637,7 +639,14 @@ export function createEngine(options: EngineOptions = {}): Engine {
     clock,
     generateId: randomUUID,
     logger,
-    onChange: (created) => terminals?.publish({ type: 'notifications', created }),
+    settings,
+    // The grouping key is added only when set, so the event keeps its earlier shape.
+    onChange: (created, dedupeKey) =>
+      terminals?.publish(
+        dedupeKey === null
+          ? { type: 'notifications', created }
+          : { type: 'notifications', created, dedupeKey },
+      ),
   });
   /** Project of a known repository, from the last discovery (no Git command runs). */
   const repositorySource = async (repositoryRoot: string) => {
@@ -1169,6 +1178,16 @@ export function createEngine(options: EngineOptions = {}): Engine {
   });
   const hostingCredentials = new Map<string, string>();
   const hostingStore = new SqliteHostingRepository(db);
+  // Refreshes through the service below, which reports every refresh back to it.
+  const pullRequestWatcher = new PullRequestWatcher({
+    refresh: () => hosting.pullRequests({}),
+    settings,
+    publish: async (input) => {
+      await notifications.publish(input);
+    },
+    clock,
+    logger,
+  });
   const hosting = new HostingService({
     accounts: hostingStore.accounts,
     remotes: hostingStore.remotes,
@@ -1194,6 +1213,10 @@ export function createEngine(options: EngineOptions = {}): Engine {
     clock,
     generateId: randomUUID,
     logger,
+    onPullRequestsRead: async (scan) => {
+      terminals?.publish({ type: 'pull-requests' });
+      await pullRequestWatcher.observe(scan);
+    },
   });
   const http = new HttpWorkbenchService({
     repository: new SqliteHttpWorkbenchRepository(db),
@@ -1739,6 +1762,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     audits,
     docker,
     hosting,
+    pullRequestWatcher,
     setHostingCredential: (accountId, token) => {
       if (token === null) hostingCredentials.delete(accountId);
       else hostingCredentials.set(accountId, token);
@@ -2025,6 +2049,17 @@ export function createEngine(options: EngineOptions = {}): Engine {
         usageTimer = setInterval(collectUsage, USAGE_SCHEDULE_MS);
         usageTimer.unref?.();
       }
+      // The automatic pull request refresh asks providers with tokens only the desktop
+      // Engine host holds; it stays off unless the user turned it on (PLAN-064).
+      if (ownsExecution) {
+        try {
+          await pullRequestWatcher.start();
+        } catch (error) {
+          logger.warn('Automatic pull request refresh is unavailable', {
+            error: describeError(error),
+          });
+        }
+      }
       // Automatic Git status collection runs only where repositories are watched (the
       // desktop Engine host); a failure leaves stored snapshots and manual refresh usable.
       if (ownsExecution && watcher !== undefined) {
@@ -2130,6 +2165,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
       const gitDeadline = Date.now() + GIT_SHUTDOWN_TIMEOUT_MS;
       if (ownsExecution) {
         if (usageTimer !== undefined) clearInterval(usageTimer);
+        pullRequestWatcher.stop();
         await usageInbox.close();
         await llmSessions.close();
         // Runs still active are recorded as interrupted at the next start.

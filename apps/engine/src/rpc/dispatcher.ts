@@ -569,6 +569,9 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
       await engine.notifications.clear();
       return null;
     },
+    'notifications.preferences': () => engine.notifications.preferences(),
+    'notifications.setPreferences': ([input]: [unknown]) =>
+      engine.notifications.setPreferences(input),
     'engine.backgroundWork': () => engine.backgroundWork(),
     // Project Hub notes (SDD-010 Milestone A); the service validates every input again.
     'notes.list': ([query]: [NoteListQuery]) => engine.notes.list(query),
@@ -647,6 +650,11 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
       return null;
     },
     'hosting.checkAccess': ([input]: [unknown]) => engine.hosting.checkAccess(input),
+    'hosting.pullRequests': ([input]: [unknown]) => engine.hosting.pullRequests(input),
+    'hosting.lastPullRequests': () => engine.hosting.lastPullRequests(),
+    'hosting.pullRequestSchedule': () => engine.pullRequestWatcher.scheduleInfo(),
+    'hosting.setPullRequestSettings': ([input]: [unknown]) =>
+      engine.pullRequestWatcher.setSettings(input),
     // API Workbench (SDD-014 Milestone A); the service validates every input again.
     'http.collections': ([input]: [unknown]) => engine.http.listCollections(input),
     'http.createCollection': ([input]: [unknown]) => engine.http.createCollection(input),

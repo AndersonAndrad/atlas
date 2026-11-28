@@ -9,6 +9,7 @@ import { describeError } from '@atlas/shared';
 import {
   BrowserWindow,
   Menu,
+  Notification,
   app,
   clipboard,
   dialog,
@@ -24,10 +25,13 @@ import { HostingCredentialVault } from './credential-vault';
 import { EngineHostClient } from './engine-client';
 import { registerIpcHandlers } from './ipc';
 import { buildMenuTemplate, setTerminalShortcutsEnabled } from './menu';
+import { NativeNotifier } from './native-notifications';
 import { quitWarning } from './quit-warning';
 // Copied next to the bundle by electron-vite; the window and the Dock show it (PLAN-025).
 import appIcon from '../../build/icon.png?asset';
 
+/** Must match `appId` in electron-builder.yml. */
+const WINDOWS_APP_USER_MODEL_ID = 'dev.atlas.control';
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = process.env.ELECTRON_RENDERER_URL;
 const rendererFile = path.join(currentDir, '../renderer/index.html');
@@ -46,6 +50,9 @@ const dataDir = resolveDataDir({
 app.setPath('userData', path.join(dataDir, 'electron'));
 // Menus (About, Hide, Quit) use this name, also when running from source as "Electron".
 app.setName(APP_DISPLAY_NAME);
+// Windows shows system notifications only for the identity of the installer's shortcut
+// (electron-builder `appId`); SDD-009 Milestone B.
+if (process.platform === 'win32') app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
 
 const logger = new FileLogger({
   filePath: path.join(dataDir, 'logs', 'atlas.log'),
@@ -204,6 +211,27 @@ async function bootstrap(): Promise<void> {
     platform: process.platform,
     logger,
   });
+  // System notifications (SDD-009 Milestone B): high priority, while ATLAS is not in front.
+  const nativeNotifier = new NativeNotifier({
+    appName: APP_DISPLAY_NAME,
+    isSupported: () => Notification.isSupported(),
+    create: (options) => new Notification(options),
+    window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+    preferences: () => engine!.call('notifications.preferences'),
+    activate: (notification) => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        // A new window starts on its default view; the bell still lists the notification.
+        mainWindow = createMainWindow();
+        return;
+      }
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      sendToRenderer(IPC_EVENT_CHANNELS.notificationActivated, notification);
+    },
+    now: () => Date.now(),
+    logger,
+  });
   engine = new EngineHostClient({
     hostingCredentials: async () => (hostingVault.status().available ? hostingVault.readAll() : []),
     fork: () =>
@@ -223,6 +251,9 @@ async function bootstrap(): Promise<void> {
       }
       if (message.subscriberId === undefined) {
         sendToRenderer(IPC_EVENT_CHANNELS.terminalEvent, { event: message.event });
+        if (message.event.type === 'notifications' && message.event.created !== null) {
+          void nativeNotifier.handle(message.event.created, message.event.dedupeKey ?? null);
+        }
         return;
       }
       const prefix = `${subscriberId()}:`;

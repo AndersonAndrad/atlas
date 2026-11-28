@@ -92,7 +92,16 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
       'setUnsavedFiles',
     ],
     // Notifications are read, marked read or deleted by id; nothing else crosses the bridge.
-    notificationKeys: ['clear', 'list', 'markAllRead', 'markRead', 'remove'],
+    notificationKeys: [
+      'clear',
+      'list',
+      'markAllRead',
+      'markRead',
+      'onActivated',
+      'preferences',
+      'remove',
+      'setPreferences',
+    ],
     // Docker operations are typed and name their context; no socket, API or command text.
     // Hosting tokens only go in with saveCredential; nothing returns them (SDD-024 Task 04).
     hostingKeys: [
@@ -101,9 +110,14 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
       'createAccount',
       'credentialStatus',
       'dismissRemote',
+      'lastPullRequests',
+      'openPullRequest',
+      'pullRequestSchedule',
+      'pullRequests',
       'removeAccount',
       'repositories',
       'saveCredential',
+      'setPullRequestSettings',
       'setRemoteAccount',
       'testAccount',
       'updateAccount',

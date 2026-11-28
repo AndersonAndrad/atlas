@@ -68,6 +68,7 @@ import {
   OpenContainerLogsSchema,
   type OpenContainerLogsInput,
   HostingAccountIdSchema,
+  HostingWebUrlSchema,
   SaveHostingCredentialSchema,
   type HostingCredentialStoreStatus,
   type SaveHostingCredentialInput,
@@ -628,7 +629,16 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
     [IPC_CHANNELS.hostingSetRemoteAccount, 'hosting.setRemoteAccount'],
     [IPC_CHANNELS.hostingDismissRemote, 'hosting.dismissRemote'],
     [IPC_CHANNELS.hostingCheckAccess, 'hosting.checkAccess'],
+    [IPC_CHANNELS.hostingPullRequests, 'hosting.pullRequests'],
+    [IPC_CHANNELS.hostingLastPullRequests, 'hosting.lastPullRequests'],
+    [IPC_CHANNELS.hostingPullRequestSchedule, 'hosting.pullRequestSchedule'],
+    [IPC_CHANNELS.hostingSetPullRequestSettings, 'hosting.setPullRequestSettings'],
   ];
+  // Pull request pages (Milestone B): only https pages on github.com or bitbucket.org.
+  handle(IPC_CHANNELS.hostingOpenPullRequest, z.tuple([HostingWebUrlSchema]), async ([url]) => {
+    await deps.openExternal(url as string);
+    return null;
+  });
   handle(IPC_CHANNELS.hostingCredentialStatus, NoArgs, async () => deps.hostingVault.status());
   handle(
     IPC_CHANNELS.hostingSaveCredential,
@@ -694,6 +704,8 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
     [IPC_CHANNELS.notificationsMarkAllRead, 'notifications.markAllRead'],
     [IPC_CHANNELS.notificationsRemove, 'notifications.remove'],
     [IPC_CHANNELS.notificationsClear, 'notifications.clear'],
+    [IPC_CHANNELS.notificationsPreferences, 'notifications.preferences'],
+    [IPC_CHANNELS.notificationsSetPreferences, 'notifications.setPreferences'],
   ];
   // Background jobs (SDD-012 Milestone A).
   const jobChannels: [string, EngineMethod][] = [

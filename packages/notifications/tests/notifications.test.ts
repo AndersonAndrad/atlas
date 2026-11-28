@@ -5,6 +5,7 @@ import type {
   PreflightRun,
 } from '@atlas/contracts';
 import {
+  NOTIFICATION_PREFERENCES_KEY,
   NotificationService,
   gitOperationNotification,
   plainText,
@@ -255,6 +256,8 @@ describe('gitOperationNotification', () => {
       type: 'ERROR',
       title: 'Push failed',
       message: 'The remote refused the push.',
+      // Repeated failures of the same push are one system notification (SDD-009 B).
+      dedupeKey: 'git-failed:push:/repo',
     });
   });
 
@@ -348,5 +351,65 @@ describe('preflightRunNotification', () => {
   it('skips runs that are still running or were cancelled', () => {
     expect(preflightRunNotification(run('RUNNING', []), context)).toBeNull();
     expect(preflightRunNotification(run('CANCELLED', []), context)).toBeNull();
+  });
+});
+
+describe('system notification support (SDD-009 Milestone B)', () => {
+  it('derives priorities from the type', async () => {
+    const { notificationPriority } = await import('@atlas/contracts');
+    expect(notificationPriority('ACTION_REQUIRED')).toBe('HIGH');
+    expect(notificationPriority('ERROR')).toBe('HIGH');
+    expect(notificationPriority('WARNING')).toBe('NORMAL');
+    expect(notificationPriority('SUCCESS')).toBe('LOW');
+    expect(notificationPriority('INFO')).toBe('LOW');
+  });
+
+  it('hands the grouping key to listeners without storing it', async () => {
+    const repository = new MemoryRepository();
+    const seen: [string | undefined, string | null][] = [];
+    const service = new NotificationService({
+      repository,
+      clock: { now: () => new Date('2026-11-28T12:00:00.000Z') },
+      generateId: () => id(1),
+      logger: noopLogger,
+      onChange: (created, dedupeKey) => seen.push([created?.title, dedupeKey]),
+    });
+    await service.publish({
+      type: 'ERROR',
+      category: 'GIT',
+      title: 'Push failed',
+      message: 'x',
+      dedupeKey: 'git-failed:push:\u0007/repo',
+    });
+    await service.markAllAsRead();
+    expect(seen).toEqual([
+      ['Push failed', 'git-failed:push: /repo'],
+      [undefined, null],
+    ]);
+    expect(JSON.stringify(await service.list())).not.toContain('git-failed');
+  });
+
+  it('stores preferences, with defaults for missing or unreadable ones', async () => {
+    const store = new Map<string, string>();
+    const service = new NotificationService({
+      repository: new MemoryRepository(),
+      clock: { now: () => new Date() },
+      generateId: () => id(1),
+      logger: noopLogger,
+      settings: {
+        get: async (key) => store.get(key) ?? null,
+        set: async (key, value) => void store.set(key, value),
+      },
+    });
+    expect(await service.preferences()).toEqual({ systemNotifications: true, hideContent: false });
+    expect(await service.setPreferences({ systemNotifications: false, hideContent: true })).toEqual(
+      { systemNotifications: false, hideContent: true },
+    );
+    expect(await service.preferences()).toEqual({ systemNotifications: false, hideContent: true });
+    await expect(service.setPreferences({ systemNotifications: 'yes' })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+    });
+    store.set(NOTIFICATION_PREFERENCES_KEY, '{broken');
+    expect(await service.preferences()).toEqual({ systemNotifications: true, hideContent: false });
   });
 });

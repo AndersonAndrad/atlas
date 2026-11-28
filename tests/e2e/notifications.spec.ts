@@ -177,3 +177,24 @@ test('reports Preflight runs, opens their result and fits narrow windows', async
   await again.getByRole('button', { name: 'Clear all' }).click();
   await expect(again.getByText('No notifications yet.')).toBeVisible();
 });
+
+test('keeps the system notification preferences (SDD-009 Milestone B)', async ({ atlas }) => {
+  const { page } = await atlas.launch();
+  await navigate(page, 'Settings');
+  const section = page.getByTestId('notification-settings');
+  const system = section.getByRole('checkbox', { name: 'System notifications' });
+  const hide = section.getByRole('checkbox', { name: 'Hide content' });
+  await expect(system).toBeChecked();
+  await expect(hide).not.toBeChecked();
+  await hide.click();
+  await expect(hide).toBeChecked();
+  await system.click();
+  await expect(system).not.toBeChecked();
+  // Hiding content only matters while system notifications are on.
+  await expect(hide).toBeDisabled();
+
+  await navigate(page, 'Projects');
+  await navigate(page, 'Settings');
+  await expect(section.getByRole('checkbox', { name: 'System notifications' })).not.toBeChecked();
+  await expect(section.getByRole('checkbox', { name: 'Hide content' })).toBeChecked();
+});

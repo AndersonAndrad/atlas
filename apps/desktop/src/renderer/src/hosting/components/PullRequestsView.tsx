@@ -11,11 +11,12 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { AccountsPanel } from './AccountsPanel';
+import { PullRequestsPanel, type PullRequestsTab } from './PullRequestsPanel';
 import { RepositoriesPanel } from './RepositoriesPanel';
 
 /**
  * Pull Request Center (SDD-024 Task 04). Milestone A: hosting accounts and the repositories
- * of registered projects; pull requests come with Milestone B.
+ * of registered projects; Milestone B: their open pull requests.
  */
 export function PullRequestsView() {
   const [accounts, setAccounts] = useState<HostingAccount[]>([]);
@@ -23,6 +24,7 @@ export function PullRequestsView() {
   const [scan, setScan] = useState<HostingRepositoryScan | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<PullRequestsTab>('pull-requests');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -41,6 +43,12 @@ export function PullRequestsView() {
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  const reloadAccounts = useCallback(() => {
+    void unwrap(api().hosting.accounts())
+      .then(setAccounts)
+      .catch((caught: unknown) => setError(errorMessage(caught)));
   }, []);
 
   useEffect(() => {
@@ -70,16 +78,17 @@ export function PullRequestsView() {
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mx-auto flex max-w-4xl flex-col gap-4">
           <p className="text-muted-foreground text-sm">
-            Connect your GitHub and Bitbucket Cloud accounts and check which one each project uses.
-            Pull request lists come next.
+            Open pull requests of your projects on GitHub and Bitbucket Cloud, read with the account
+            each repository uses.
           </p>
           {error && (
             <Alert variant="destructive" role="alert">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <Tabs defaultValue="repositories">
+          <Tabs value={tab} onValueChange={(value) => setTab(value as PullRequestsTab)}>
             <TabsList>
+              <TabsTrigger value="pull-requests">Pull requests</TabsTrigger>
               <TabsTrigger value="repositories">Repositories</TabsTrigger>
               <TabsTrigger value="accounts">
                 Accounts
@@ -91,6 +100,13 @@ export function PullRequestsView() {
                 )}
               </TabsTrigger>
             </TabsList>
+            <TabsContent value="pull-requests" className="pt-3">
+              <PullRequestsPanel
+                accounts={accounts}
+                onAccountsChanged={reloadAccounts}
+                onOpenTab={setTab}
+              />
+            </TabsContent>
             <TabsContent value="repositories" className="pt-3">
               <RepositoriesPanel
                 scan={scan}

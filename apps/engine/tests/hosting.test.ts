@@ -66,13 +66,18 @@ describe('HttpHostingApi (SDD-024 Task 04, FR-003, FR-022)', () => {
   it('authenticates GitHub with a bearer token and Bitbucket with email and token', async () => {
     provider.respond((req, res) =>
       req.url === '/user'
-        ? json(res, 200, { login: 'ana', name: 'Ana' })
-        : json(res, 200, { username: 'ana-bb', display_name: 'Ana B' }),
+        ? json(res, 200, { id: 42, login: 'ana', name: 'Ana' })
+        : json(res, 200, { uuid: '{u-1}', username: 'ana-bb', display_name: 'Ana B' }),
     );
-    expect(await api.verify('GITHUB', github)).toEqual({ login: 'ana', displayName: 'Ana' });
+    expect(await api.verify('GITHUB', github)).toEqual({
+      login: 'ana',
+      displayName: 'Ana',
+      userId: '42',
+    });
     expect(await api.verify('BITBUCKET', bitbucket)).toEqual({
       login: 'ana-bb',
       displayName: 'Ana B',
+      userId: '{u-1}',
     });
     expect(provider.requests).toEqual([
       { url: '/user', authorization: 'Bearer ghp_secret' },
@@ -129,6 +134,142 @@ describe('HttpHostingApi (SDD-024 Task 04, FR-003, FR-022)', () => {
       authorization: 'Bearer ghp_secret',
     });
     await expect(api.repositoryAccess('GITHUB', github, 'acme', 'away')).rejects.toMatchObject({
+      failure: 'ERROR',
+    });
+  });
+
+  it('reads open GitHub pull requests, cleaned, with pending reviewers and a next page', async () => {
+    provider.respond((_req, res) =>
+      json(
+        res,
+        200,
+        [
+          {
+            number: 7,
+            title: 'Fix \u202eevil\u0007 title',
+            html_url: 'https://github.com/acme/api/pull/7',
+            draft: true,
+            user: { id: 1, login: 'bob' },
+            head: { ref: 'feature/x' },
+            base: { ref: 'main' },
+            created_at: '2026-10-01T10:00:00Z',
+            updated_at: '2026-10-02T10:00:00Z',
+            requested_reviewers: [{ id: 42, login: 'ana' }],
+            requested_teams: [{ name: 'Core', slug: 'core' }],
+            head_repo_extra: { huge: 'ignored' },
+          },
+          {
+            number: 8,
+            title: 'Elsewhere',
+            html_url: 'https://evil.example.com/pull/8',
+            user: null,
+            head: { ref: 'b' },
+            base: { ref: 'main' },
+            created_at: 'not a date',
+            updated_at: '2026-10-03T10:00:00Z',
+          },
+        ],
+        { link: '<https://api.github.com/x?page=2>; rel="next", <https://x>; rel="last"' },
+      ),
+    );
+    const page = await api.pullRequests('GITHUB', github, 'acme', 'api');
+    expect(provider.requests.at(-1)?.url).toBe(
+      '/repos/acme/api/pulls?state=open&sort=updated&direction=desc&per_page=50',
+    );
+    expect(page).toEqual({
+      truncated: true,
+      items: [
+        {
+          number: 7,
+          title: 'Fix  evil  title',
+          url: 'https://github.com/acme/api/pull/7',
+          author: { id: '1', login: 'bob', displayName: null },
+          sourceBranch: 'feature/x',
+          targetBranch: 'main',
+          draft: true,
+          createdAt: '2026-10-01T10:00:00.000Z',
+          updatedAt: '2026-10-02T10:00:00.000Z',
+          reviewers: [{ id: '42', login: 'ana', displayName: null }],
+          teamReviewers: ['Core'],
+        },
+        expect.objectContaining({
+          number: 8,
+          url: null,
+          author: { id: null, login: null, displayName: null },
+          createdAt: '1970-01-01T00:00:00.000Z',
+          draft: false,
+        }),
+      ],
+    });
+  });
+
+  it('reads Bitbucket pull requests and drops reviewers who already answered', async () => {
+    const person = (uuid: string, nickname: string) => ({ uuid, nickname, display_name: nickname });
+    provider.respond((_req, res) =>
+      json(res, 200, {
+        values: [
+          {
+            id: 3,
+            title: 'Bitbucket change',
+            author: person('{a}', 'ana'),
+            source: { branch: { name: 'feature/y' } },
+            destination: { branch: { name: 'develop' } },
+            created_on: '2026-10-01T10:00:00.000000+00:00',
+            updated_on: '2026-10-04T10:00:00.000000+00:00',
+            links: { html: { href: 'https://bitbucket.org/team/repo/pull-requests/3' } },
+            reviewers: [person('{b}', 'bob'), person('{c}', 'carol')],
+            participants: [{ user: person('{b}', 'bob'), approved: true, state: 'approved' }],
+          },
+        ],
+        next: 'https://api.bitbucket.org/2.0/next',
+      }),
+    );
+    const page = await api.pullRequests('BITBUCKET', bitbucket, 'team', 'repo');
+    expect(provider.requests.at(-1)?.url).toBe(
+      '/2.0/repositories/team/repo/pullrequests?state=OPEN&sort=-updated_on&pagelen=50' +
+        '&fields=%2Bvalues.reviewers%2C%2Bvalues.participants',
+    );
+    expect(page).toEqual({
+      truncated: true,
+      items: [
+        expect.objectContaining({
+          number: 3,
+          url: 'https://bitbucket.org/team/repo/pull-requests/3',
+          author: { id: '{a}', login: 'ana', displayName: 'ana' },
+          sourceBranch: 'feature/y',
+          targetBranch: 'develop',
+          updatedAt: '2026-10-04T10:00:00.000Z',
+          reviewers: [{ id: '{c}', login: 'carol', displayName: 'carol' }],
+        }),
+      ],
+    });
+  });
+
+  it('maps pull request list failures: missing, forbidden, limited and malformed', async () => {
+    provider.respond((req, res) =>
+      req.url?.startsWith('/repos/acme/missing')
+        ? json(res, 404, {})
+        : req.url?.startsWith('/repos/acme/forbidden')
+          ? json(res, 403, {})
+          : req.url?.startsWith('/repos/acme/limited')
+            ? json(res, 403, {}, { 'x-ratelimit-remaining': '0' })
+            : req.url?.startsWith('/repos/acme/big')
+              ? json(res, 200, [{ title: 'x'.repeat(6 * 1024 * 1024) }])
+              : json(res, 200, { not: 'a list' }),
+    );
+    expect(await api.pullRequests('GITHUB', github, 'acme', 'missing')).toBeNull();
+    await expect(api.pullRequests('GITHUB', github, 'acme', 'forbidden')).rejects.toMatchObject({
+      failure: 'PERMISSION_DENIED',
+      message: expect.stringContaining('Pull requests: read'),
+    });
+    await expect(api.pullRequests('GITHUB', github, 'acme', 'limited')).rejects.toMatchObject({
+      failure: 'RATE_LIMITED',
+    });
+    await expect(api.pullRequests('GITHUB', github, 'acme', 'big')).rejects.toMatchObject({
+      failure: 'ERROR',
+      message: expect.stringContaining('too large'),
+    });
+    await expect(api.pullRequests('GITHUB', github, 'acme', 'odd')).rejects.toMatchObject({
       failure: 'ERROR',
     });
   });
@@ -269,5 +410,104 @@ describe.skipIf(!gitAvailable)('Engine hosting', () => {
     const dispatcher = createEngineDispatcher(engine);
     await expect(dispatcher.call('hosting.accounts', [], 'cli')).rejects.toBeTruthy();
     await expect(dispatcher.call('hosting.accounts', [], 'desktop')).resolves.toEqual([]);
+    await expect(dispatcher.call('hosting.pullRequests', [{}], 'cli')).rejects.toBeTruthy();
+    await expect(dispatcher.call('hosting.lastPullRequests', [], 'cli')).rejects.toBeTruthy();
+    await expect(dispatcher.call('hosting.lastPullRequests', [], 'desktop')).resolves.toBeNull();
+  });
+
+  it('reads open pull requests once per repository and keeps them in memory (Milestone B)', async () => {
+    const account = await engine.hosting.createAccount({ provider: 'GITHUB', label: 'Work' });
+    engine.setHostingCredential(account.id, 'ghp_from_main');
+    provider.requests.length = 0;
+    provider.respond((req, res) =>
+      req.url === '/user'
+        ? json(res, 200, { id: 42, login: 'ana' })
+        : json(res, 200, [
+            {
+              number: 1,
+              title: 'Review me',
+              html_url: 'https://github.com/acme/api/pull/1',
+              user: { id: 7, login: 'bob' },
+              head: { ref: 'feature' },
+              base: { ref: 'main' },
+              created_at: '2026-10-01T00:00:00Z',
+              updated_at: '2026-10-02T00:00:00Z',
+              requested_reviewers: [{ id: 42, login: 'ana' }],
+            },
+          ]),
+    );
+    const scan = await engine.hosting.pullRequests({ projectId });
+    expect(scan.repositories).toEqual([
+      expect.objectContaining({ state: 'LOADED', accountId: account.id, pullRequestCount: 1 }),
+    ]);
+    expect(scan.pullRequests).toEqual([
+      expect.objectContaining({
+        number: 1,
+        relation: 'REVIEW_REQUESTED',
+        projects: [{ projectId, projectName: 'api' }],
+      }),
+    ]);
+    // Two remotes reach the repository: one verification and one list request.
+    expect(provider.requests.map((request) => request.url.split('?')[0])).toEqual([
+      '/user',
+      '/repos/acme/api/pulls',
+    ]);
+    expect(engine.hosting.lastPullRequests()).toEqual(scan);
+    expect(JSON.stringify(scan)).not.toContain('ghp_from_main');
+  });
+
+  it('notifies new review requests after a refresh once the automatic refresh is on (C, D)', async () => {
+    const { createEngineDispatcher } = await import('../src/rpc/dispatcher.js');
+    const dispatcher = createEngineDispatcher(engine);
+    await expect(
+      dispatcher.call(
+        'hosting.setPullRequestSettings',
+        [{ autoRefresh: true, intervalMinutes: 15 }],
+        'cli',
+      ),
+    ).rejects.toBeTruthy();
+    const schedule = await dispatcher.call(
+      'hosting.setPullRequestSettings',
+      [{ autoRefresh: true, intervalMinutes: 15 }],
+      'desktop',
+    );
+    // This Engine was not started as the desktop host: settings are kept, nothing runs.
+    expect(schedule).toMatchObject({ settings: { autoRefresh: true }, nextRefreshAt: null });
+
+    const account = await engine.hosting.createAccount({ provider: 'GITHUB', label: 'Work' });
+    engine.setHostingCredential(account.id, 'ghp_from_main');
+    let reviewers: { id: number; login: string }[] = [];
+    provider.respond((req, res) =>
+      req.url === '/user'
+        ? json(res, 200, { id: 42, login: 'ana' })
+        : json(res, 200, [
+            {
+              number: 9,
+              title: 'Please review',
+              html_url: 'https://github.com/acme/api/pull/9',
+              user: { id: 7, login: 'bob' },
+              head: { ref: 'feature' },
+              base: { ref: 'main' },
+              created_at: '2026-10-01T00:00:00Z',
+              updated_at: '2026-10-02T00:00:00Z',
+              requested_reviewers: reviewers,
+            },
+          ]),
+    );
+    // The first refresh records the baseline; the request that appears next is notified.
+    await engine.hosting.pullRequests({});
+    reviewers = [{ id: 42, login: 'ana' }];
+    await engine.hosting.pullRequests({});
+    await engine.hosting.pullRequests({});
+    const { items } = await engine.notifications.list();
+    expect(items.filter((item) => item.category === 'PULL_REQUEST')).toEqual([
+      expect.objectContaining({
+        type: 'ACTION_REQUIRED',
+        title: 'Review requested: Please review',
+        sourceName: 'acme/api',
+        projectId,
+        action: { type: 'pull-requests' },
+      }),
+    ]);
   });
 });

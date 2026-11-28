@@ -205,6 +205,79 @@ describe('desktop IPC handlers', () => {
     });
   });
 
+  it('stores system notification preferences (SDD-009 Milestone B)', async () => {
+    expect(await invoke(IPC_CHANNELS.notificationsPreferences)).toEqual({
+      ok: true,
+      data: { systemNotifications: true, hideContent: false },
+    });
+    expect(
+      await invoke(IPC_CHANNELS.notificationsSetPreferences, {
+        systemNotifications: false,
+        hideContent: true,
+      }),
+    ).toEqual({ ok: true, data: { systemNotifications: false, hideContent: true } });
+    expect(
+      await invoke(IPC_CHANNELS.notificationsSetPreferences, { systemNotifications: false }),
+    ).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
+    expect(await invoke(IPC_CHANNELS.notificationsPreferences)).toEqual({
+      ok: true,
+      data: { systemNotifications: false, hideContent: true },
+    });
+  });
+
+  it('opens only GitHub and Bitbucket pull request pages (SDD-024 Task 04 Milestone B)', async () => {
+    expect(
+      await invoke(IPC_CHANNELS.hostingOpenPullRequest, 'https://github.com/acme/api/pull/1'),
+    ).toEqual({ ok: true, data: null });
+    expect(
+      await invoke(
+        IPC_CHANNELS.hostingOpenPullRequest,
+        'https://bitbucket.org/team/repo/pull-requests/3',
+      ),
+    ).toEqual({ ok: true, data: null });
+    for (const url of [
+      'http://github.com/acme/api/pull/1',
+      'https://github.com.evil.example/acme',
+      'https://user:pass@github.com/acme',
+      'https://github.com:8443/acme',
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      `https://github.com/${'a'.repeat(2100)}`,
+    ]) {
+      expect(await invoke(IPC_CHANNELS.hostingOpenPullRequest, url)).toMatchObject({
+        ok: false,
+        error: { code: 'VALIDATION_FAILED' },
+      });
+    }
+    expect(opened).toEqual([
+      'https://github.com/acme/api/pull/1',
+      'https://bitbucket.org/team/repo/pull-requests/3',
+    ]);
+    // Nothing read yet in this Engine run, and no network without an account.
+    expect(await invoke(IPC_CHANNELS.hostingLastPullRequests)).toEqual({ ok: true, data: null });
+    expect(await invoke(IPC_CHANNELS.hostingPullRequests, {})).toMatchObject({
+      ok: true,
+      data: { pullRequests: [], repositories: [] },
+    });
+    // The automatic refresh is off by default and accepts only the offered intervals.
+    expect(await invoke(IPC_CHANNELS.hostingPullRequestSchedule)).toMatchObject({
+      ok: true,
+      data: { settings: { autoRefresh: false, intervalMinutes: 15 } },
+    });
+    expect(
+      await invoke(IPC_CHANNELS.hostingSetPullRequestSettings, {
+        autoRefresh: true,
+        intervalMinutes: 1,
+      }),
+    ).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
+    expect(
+      await invoke(IPC_CHANNELS.hostingSetPullRequestSettings, {
+        autoRefresh: true,
+        intervalMinutes: 30,
+      }),
+    ).toMatchObject({ ok: true, data: { settings: { autoRefresh: true, intervalMinutes: 30 } } });
+  });
+
   it('creates a project from a directory chosen in the native picker', async () => {
     const choice = await invoke<DirectoryChoice>(IPC_CHANNELS.chooseDirectory);
     expect(choice).toMatchObject({ ok: true, data: { canceled: false } });

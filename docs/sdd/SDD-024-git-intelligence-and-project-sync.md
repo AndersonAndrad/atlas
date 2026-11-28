@@ -1,7 +1,8 @@
 # SDD-024 — Git Intelligence & Project Sync
 
 Status: Task 01 (PLAN-047), Task 02 (PLAN-048) and Task 03 (PLAN-051) implemented. Task 04
-Milestone A (PLAN-059) implemented. Later tasks and milestones need their own plans.
+Milestone A (PLAN-059), Milestone B (PLAN-062) and Milestones C and D (PLAN-064) implemented.
+Later tasks need their own plans.
 
 ## Task 01 — Per-project Git monitoring and status badges
 
@@ -584,8 +585,9 @@ Rolling back to 0.44.x needs a database copy taken before 0.45.0 first ran. The
 
 - **Hosts:** only `github.com` and `bitbucket.org`. GitHub Enterprise and Bitbucket Data
   Center are not supported.
-- **Teams:** team-based review responsibilities, pull requests, synchronization and
-  notifications come with Milestones B–D.
+- **Teams:** team-based review responsibilities are not handled. Open pull requests came
+  with Milestone B; automatic refresh and review request notifications with Milestones C
+  and D.
 - **SSH configuration:** `Match` blocks and tokens other than `%h` are not evaluated. Such an
   alias is shown as unknown and can be assigned by hand.
 - **Moving computers:** tokens are not portable. On another computer or user account they
@@ -593,3 +595,185 @@ Rolling back to 0.44.x needs a database copy taken before 0.45.0 first ran. The
 - **Linux:** without a running secret service, accounts cannot be added.
 - **Proxies:** provider requests do not use `HTTPS_PROXY`; behind a mandatory proxy, tests
   and access checks report the provider as unreachable.
+
+## Task 04 (B05) — Pull Request Center, Milestone B: open pull requests
+
+Approved 2026-11-28 by Anderson Andrade ("aprovo PLAN-062 rev 1, Q1–Q4 com a recomendação,
+ciente de R1–R9"), PLAN-062 revision 1. Version 0.48.0, no schema change. The original
+specification text of Milestone B was not available; this scope is the approved plan.
+
+### Decisions (Q1–Q4)
+
+- **Q1:** open pull requests only.
+- **Q2:** three groups: **Waiting for my review**, **Mine** and **Other open**.
+- **Q3:** no approval state per reviewer (it costs one request per pull request on GitHub).
+- **Q4:** the providers are asked only when **Refresh pull requests** is chosen.
+
+### The list
+
+- A **Pull requests** tab, first and selected by default, before Repositories and Accounts.
+- Each pull request shows its title, `owner/repo#number`, provider, author, update time,
+  source → target branch, draft state, the projects that use the repository and the pending
+  reviewers. **Open** shows its page in the browser.
+- Filters by project and by text (title, number, repository, branches, author) work on the
+  last result without network.
+- Repositories that could not be read are listed with their state, a short message and a
+  link to the tab where it is fixed:
+
+| State              | When                                                                  |
+| ------------------ | --------------------------------------------------------------------- |
+| No account         | No account of the provider exists                                     |
+| Account not chosen | Several accounts could read it; choose one or run Check access        |
+| No token           | Its account has no token                                              |
+| No access          | 404: the account cannot see the repository                            |
+| Token rejected     | 401                                                                   |
+| Missing permission | 403 that is not a rate limit; the message names the permission needed |
+| Rate limited       | 429, or 403 with `x-ratelimit-remaining: 0`                           |
+| Unreachable        | Network error, timeout (15 s) or 5xx                                  |
+| Error              | Anything else, including an answer ATLAS did not understand           |
+| Not asked          | Its account hit a rate limit or could not be reached in this refresh  |
+
+### Reading (`hosting.pullRequests`)
+
+- Repositories come from the Milestone A scan: supported, not removed, once per repository
+  key. The account is the first one FR-004 assigns among its remotes.
+- At most 50 repositories per refresh, sorted by key; the rest are counted as not asked.
+- **Requests:**
+  - GitHub: `GET /repos/{owner}/{repo}/pulls?state=open&sort=updated&direction=desc&per_page=50`;
+    a `Link` header with `rel="next"` marks the list as cut.
+  - Bitbucket: `GET /2.0/repositories/{workspace}/{repo}/pullrequests?state=OPEN&sort=-updated_on&pagelen=50`
+    with `fields=+values.reviewers,+values.participants`; a `next` link marks it as cut.
+    Reviewers who already approved or asked for changes are not pending.
+  - Answers up to 5 MB, validated with zod; titles and branches are cut and stripped of
+    control and bidirectional formatting characters; dates are normalized.
+  - Only an https page on `github.com` or `bitbucket.org` is kept as the link.
+- **Who the user is:** each account is verified once per refresh (`GET /user`, which also
+  records the result on the account). People are matched by the provider's stable id
+  (GitHub `id`, Bitbucket `uuid`), or by login when an id is missing. A pending review
+  request wins over authorship. GitHub team requests are shown, not matched.
+- **Limits per account:** one request at a time per account; after a rate limit or an
+  unreachable provider, its remaining repositories are not asked. Different accounts run in
+  parallel (four repositories at a time).
+- A refresh for the same scope already running is shared; another scope waits for it.
+- The result is kept in Engine memory: `hosting.lastPullRequests` returns it without network,
+  and `null` before the first refresh of the Engine run.
+
+### Contracts
+
+- **Engine methods** (desktop only, refused to the CLI): `hosting.pullRequests({ projectId? })`
+  and `hosting.lastPullRequests()`.
+- **Renderer bridge:** `atlas.hosting.pullRequests`, `lastPullRequests` and
+  `openPullRequest(url)`. The main process opens only https pages on `github.com` or
+  `bitbucket.org`, without credentials or a port (`HostingWebUrlSchema`).
+- **Types:** `HostingPullRequest`, `HostingPullRequestRepository`, `HostingPullRequestScan`;
+  `HostingApi.verify` also returns `userId`.
+
+### Tests
+
+- **`packages/hosting/tests/hosting.test.ts`:** one request per repository, grouping and
+  identity by id, shared repositories across projects, every repository state, accounts not
+  asked again after a rate limit, the 50-repository limit, verification recorded without
+  losing a concurrent edit, shared refreshes and input validation.
+- **`apps/engine/tests/hosting.test.ts`:** GitHub and Bitbucket answers, cleaned text, links
+  outside the provider dropped, the next page, reviewers who already answered, 404, 403,
+  rate limits, the size limit, invalid answers; the Engine with real Git remotes; the CLI
+  refused.
+- **`apps/desktop/tests/ipc.test.ts`:** only provider pages are opened.
+- **`apps/desktop/tests/pull-requests-format.test.ts`:** filters and the project list.
+- **`tests/e2e/pull-requests.spec.ts`:** nothing asked before Refresh, the three groups, a
+  repository without access, the filter, Open, and the result kept after switching tabs.
+- **`security.spec`** pins the new bridge methods.
+
+### Known limitations
+
+- Pull requests are not stored: after a restart the list is empty until the next refresh.
+- Only the 50 most recently updated open pull requests per repository, and 50 repositories
+  per refresh.
+- Review requests to GitHub teams do not count as the user's.
+- No approval states, checks, comments or merge actions; no closed or merged pull requests.
+
+## Task 04 (B05) — Pull Request Center, Milestones C and D: automatic refresh and review notices
+
+Approved 2026-11-28 by Anderson Andrade ("aprovo PLAN-064 rev 1, Q1–Q4 com a recomendação,
+ciente de R1–R6"), PLAN-064 revision 1. Version 0.49.0, no schema change. The original
+specification text (FR-012–FR-019) was not available; this scope is the approved plan.
+
+### Decisions (Q1–Q4)
+
+- **Q1:** a new notification category, **Pull request** (`PULL_REQUEST`).
+- **Q2:** notified requests are kept in application settings, without a migration.
+- **Q3:** 15 minutes when the automatic refresh is first turned on.
+- **Q4:** the main navigation shows how many pull requests wait for the user's review.
+
+### Automatic refresh (Milestone C)
+
+- **Refresh automatically every** 5, 15, 30 or 60 minutes, in the Pull requests tab. Off by
+  default; the setting (`hosting.pullRequests.settings`) applies to every project.
+- Runs only in the desktop Engine host while the app is open, with the same refresh,
+  limits and per-account rules as **Refresh pull requests**. A refresh already running is
+  shared.
+- Turning it on reads at once. After a refresh with a repository **Rate limited** or
+  **Unreachable**, or a refresh that failed, the next delay doubles, up to 60 minutes; the
+  next clean refresh returns to the interval. The tab shows when the next refresh runs and
+  whether it is later than usual.
+- Every refresh emits the `pull-requests` client event: open windows reload the last result,
+  the schedule and the navigation count, without asking the providers.
+
+### Review request notices (Milestone D)
+
+- While the automatic refresh is on, every refresh (automatic or by hand) compares the pull
+  requests **Waiting for my review** with the requests already notified.
+- **New requests** become notifications:
+  - type **Action required**, category **Pull request**;
+  - title `Review requested: <title>`, message `owner/repo#n by <author>: <source> → <target>`,
+    cut to the notification limits; the source is the repository, the project the first one
+    that uses it;
+  - more than three new requests in one refresh make one notification titled
+    `N reviews requested`, naming the first three.
+- **Opening** a notification shows the Pull requests view. Notifications never open the
+  provider's page.
+- **Once each:** notified requests (`repository key#number`) are kept in
+  `hosting.pullRequests.notices`, at most 2000, oldest forgotten first, so a restart does not
+  notify them again.
+  - The first refresh after turning the automatic refresh on records what is pending
+    without notifying.
+  - A request no longer pending in a repository that was read is forgotten, so a new
+    request for the same pull request notifies again. Repositories that could not be read
+    keep what they had.
+  - An unreadable stored state starts over without notifying.
+- **Navigation count:** the Pull requests entry shows how many pull requests wait for the
+  user's review in the last result, also when the automatic refresh is off.
+
+### Contracts
+
+- **Engine methods** (desktop only, refused to the CLI): `hosting.pullRequestSchedule()` and
+  `hosting.setPullRequestSettings({ autoRefresh, intervalMinutes })`, both answering
+  `{ settings, nextRefreshAt, currentDelayMinutes }`.
+- **Renderer bridge:** `atlas.hosting.pullRequestSchedule` and `setPullRequestSettings`.
+- **Notifications:** category `PULL_REQUEST` and action `{ type: 'pull-requests' }`.
+- **Client event:** `{ type: 'pull-requests' }`.
+
+### Tests
+
+- **`packages/hosting/tests/pull-request-watcher.test.ts`** (fake timers and clock): off by
+  default; reading at once, then every interval; the setting kept across restarts; back-off
+  up to an hour and recovery; the first refresh records without notifying; once each, also
+  after a restart; withdrawn and asked again; failed repositories keep their requests;
+  grouping; no notices while off; the 2000 limit; unreadable stored state.
+- **`packages/hosting/tests/hosting.test.ts`:** every refresh reaches the listener, whose
+  failure does not fail the refresh.
+- **`apps/engine/tests/hosting.test.ts`:** settings refused to the CLI; a request that appears
+  after the baseline is notified once with its action.
+- **`apps/desktop/tests/ipc.test.ts`:** default schedule and interval validation.
+- **`tests/e2e/pull-requests.spec.ts`:** the navigation count; turning the automatic refresh
+  on reads at once without a notification; a new request notifies once; the notification
+  opens the view. **`security.spec`** pins the new bridge methods.
+
+### Known limitations
+
+- Nothing runs while the app is closed, and native system notifications are SDD-009
+  Milestone B.
+- Only review requests for the user are notified: not new pull requests, comments, checks,
+  approvals or merges.
+- Review requests to GitHub teams are not notified (they are not matched to the user).
+- With 50 repositories every 5 minutes, one account makes about 600 requests an hour.

@@ -1,14 +1,19 @@
 import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  NOTIFICATION_DEDUPE_KEY_MAX,
   NOTIFICATION_MAX_STORED,
   NOTIFICATION_MESSAGE_MAX,
   NOTIFICATION_READ_RETENTION_DAYS,
   NOTIFICATION_TITLE_MAX,
   NotificationActionSchema,
   NotificationListQuerySchema,
+  NotificationPreferencesSchema,
+  parseInput,
   type AtlasNotification,
   type CreateNotificationInput,
   type NotificationList,
   type NotificationListQuery,
+  type NotificationPreferences,
 } from '@atlas/contracts';
 import { AtlasError, describeError, type Logger } from '@atlas/shared';
 import type { NotificationRepository } from './ports.js';
@@ -18,13 +23,22 @@ export interface NotificationServiceOptions {
   clock: { now(): Date };
   generateId: () => string;
   logger: Logger;
-  /** Called after every change; `created` is the notification just published. */
-  onChange?: (created: AtlasNotification | null) => void;
+  /**
+   * Called after every change; `created` is the notification just published, with the
+   * grouping key it was published with (SDD-009 Milestone B).
+   */
+  onChange?: (created: AtlasNotification | null, dedupeKey: string | null) => void;
+  /** Application settings, for the system notification preferences. */
+  settings?: {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<void>;
+  };
   /** Overrides the default retention (FR-905). */
   retention?: { keep: number; readRetentionDays: number };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+export const NOTIFICATION_PREFERENCES_KEY = 'notifications.preferences';
 
 /** Single-line plain text: control characters removed, whitespace collapsed, length capped. */
 export function plainText(value: string, max: number): string {
@@ -68,7 +82,9 @@ export class NotificationService {
       };
       await this.options.repository.insert(notification);
       await this.prune();
-      this.changed(notification);
+      const dedupeKey =
+        input.dedupeKey == null ? null : plainText(input.dedupeKey, NOTIFICATION_DEDUPE_KEY_MAX);
+      this.changed(notification, dedupeKey || null);
       return notification;
     } catch (error) {
       this.options.logger.warn('Notification could not be published', {
@@ -124,9 +140,31 @@ export class NotificationService {
     await this.options.repository.prune({ readBefore, keep });
   }
 
-  private changed(created: AtlasNotification | null): void {
+  /** System notification preferences; defaults when unset or unreadable. */
+  async preferences(): Promise<NotificationPreferences> {
+    const text = await this.options.settings?.get(NOTIFICATION_PREFERENCES_KEY);
+    if (text == null) return DEFAULT_NOTIFICATION_PREFERENCES;
     try {
-      this.options.onChange?.(created);
+      const parsed = NotificationPreferencesSchema.safeParse(JSON.parse(text));
+      return parsed.success ? parsed.data : DEFAULT_NOTIFICATION_PREFERENCES;
+    } catch {
+      return DEFAULT_NOTIFICATION_PREFERENCES;
+    }
+  }
+
+  async setPreferences(input: unknown): Promise<NotificationPreferences> {
+    const preferences = parseInput(NotificationPreferencesSchema, input);
+    if (this.options.settings === undefined) {
+      throw new AtlasError('VALIDATION_FAILED', 'Preferences cannot be stored here.');
+    }
+    await this.options.settings.set(NOTIFICATION_PREFERENCES_KEY, JSON.stringify(preferences));
+    this.options.logger.info('Notification preferences changed', preferences);
+    return preferences;
+  }
+
+  private changed(created: AtlasNotification | null, dedupeKey: string | null = null): void {
+    try {
+      this.options.onChange?.(created, dedupeKey);
     } catch (error) {
       this.options.logger.warn('Notification listener failed', { error: describeError(error) });
     }

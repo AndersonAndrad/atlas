@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-10-28 — PLAN-060 (SDD-025 Task 03: quick commands in several projects).
+Last updated: 2026-11-28 — PLAN-065 (SDD-009 Milestone B: system notifications).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -77,7 +77,70 @@ PLAN-059 (SDD-024 Task 04 Milestone A: Pull Request Center accounts and reposito
 implemented and awaits approval. Version 0.45.0 (schema v24). PLAN-060 (SDD-025 Task 03:
 quick commands in several projects) is implemented and awaits approval. Version 0.46.0
 (schema v25). PLAN-061 (plain Git fetch, pull and merge; conflicts reported, not failed) is
-implemented and awaits approval. Version 0.47.0 (schema v25).
+implemented and awaits approval. Version 0.47.0 (schema v25). PLAN-062 (SDD-024 Task 04
+Milestone B: open pull requests in the Pull Request Center) is implemented and awaits approval.
+Version 0.48.0 (schema v25). PLAN-064 (SDD-024 Task 04 Milestones C and D: automatic pull
+request refresh and review request notifications) is implemented and awaits approval. Version
+0.49.0 (schema v25). PLAN-065 (SDD-009 Milestone B: system notifications) is implemented and
+awaits approval. Version 0.50.0 (schema v25).
+
+## PLAN-065 — SDD-009 Milestone B: system notifications
+
+- Approved 2026-11-28 by Anderson Andrade ("pode seguir"), as presented, with the
+  recommendations for Q1–Q4. R1–R6 were presented but not acknowledged by ID. SDD-009
+  Milestone A is still awaiting approval: the reply authorized going ahead without it.
+  Details: SDD-009 Part I-B and ADR-076.
+- What changed:
+  - **System notifications** for notifications that need action and errors, while ATLAS is
+    not in front. Clicking one brings ATLAS to the front and opens its target.
+  - **Grouping:** notifications with the same key within a minute replace each other with a
+    count (review requests, repeated Git failures).
+  - **Settings → Notifications:** System notifications (on) and Hide content (off).
+- No schema change. Rolling back to 0.49.0 needs nothing.
+- Validation: unit and integration tests with a fake system notification. The E2E specs were
+  updated but not run in this session (Docker was not running). Showing real system
+  notifications on macOS, Linux and Windows needs a manual check.
+
+## PLAN-064 — SDD-024 Task 04 Milestones C and D: automatic refresh and review notices
+
+- Approved 2026-11-28 by Anderson Andrade ("aprovo PLAN-064 rev 1, Q1–Q4 com a recomendação,
+  ciente de R1–R6"); R1–R6 acknowledged by ID. Details: SDD-024 Task 04 Milestones C and D
+  and ADR-075.
+- What changed:
+  - **Refresh automatically every 5, 15, 30 or 60 minutes** (off by default, 15 when turned
+    on) in the Pull requests tab; the delay doubles up to an hour after rate limits or
+    unreachable providers.
+  - **Review requested** notifications (new category Pull request) for new requests to the
+    user, once each, grouped above three; the first refresh after turning it on only records
+    what is pending. The notification opens the Pull requests view.
+  - The main navigation shows how many pull requests wait for the user's review.
+- No schema change: settings and notified requests are application settings. Rolling back to
+  0.48.0 needs nothing; its notification center shows Pull request notifications without a
+  category label, and their action reports that the target no longer exists.
+- Validation: unit and integration tests with fake timers and providers. The E2E specs were
+  updated but not run in this session (Docker was not running).
+
+## PLAN-063 — Documentation: task creation from audit findings
+
+- Approved 2026-11-28 by Anderson Andrade ("pode seguir, ciente do risco"; R1 acknowledged).
+- ROADMAP M26c now reads Implemented (PLAN-056); SDD-026 Task 02's stale limitation has a
+  dated amendment. Documentation only.
+
+## PLAN-062 — SDD-024 Task 04 Milestone B: open pull requests
+
+- Approved 2026-11-28 by Anderson Andrade ("aprovo PLAN-062 rev 1, Q1–Q4 com a recomendação,
+  ciente de R1–R9"); R1–R9 acknowledged by ID. Details: SDD-024 Task 04 Milestone B and
+  ADR-074.
+- What changed:
+  - **Pull requests tab** (first in the view): open pull requests grouped as Waiting for my
+    review, Mine and Other open, with project and text filters and Open in the browser.
+  - **Refresh only on request:** each repository once, at most 50 per refresh, 50 pull
+    requests each; the result stays in Engine memory until the app restarts.
+  - **Repositories that could not be read** are listed with the reason and where to fix it.
+  - A refresh verifies each account once and records the answer on the account.
+- No schema change; rolling back to 0.47.0 needs nothing.
+- Validation: unit and integration tests with fake providers. The E2E specs were updated but
+  not run in this session (Docker was not running).
 
 ## PLAN-061 — Plain Git fetch, pull and merge
 

@@ -1,5 +1,16 @@
-import type { HostingProvider } from '@atlas/contracts';
-import { HostingApiError, type HostingApi, type HostingCredential } from '@atlas/hosting';
+import {
+  HOSTING_PULL_REQUESTS_PER_REPOSITORY,
+  isHostingWebUrl,
+  type HostingProvider,
+} from '@atlas/contracts';
+import {
+  HostingApiError,
+  type HostingApi,
+  type HostingApiPerson,
+  type HostingApiPullRequest,
+  type HostingApiPullRequestPage,
+  type HostingCredential,
+} from '@atlas/hosting';
 import type { Logger } from '@atlas/shared';
 import { z } from 'zod';
 
@@ -8,17 +19,124 @@ export const BITBUCKET_API_URL = 'https://api.bitbucket.org/2.0';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const RESPONSE_MAX_BYTES = 1024 * 1024;
+/** A page of 50 GitHub pull requests carries both repositories in full: about 1 MB. */
+const PULL_REQUEST_PAGE_MAX_BYTES = 5 * 1024 * 1024;
+const TITLE_MAX = 300;
+const BRANCH_MAX = 255;
 const MAX_REDIRECTS = 3;
 
 const GitHubUserSchema = z.object({
+  id: z.number().int().nullish(),
   login: z.string().min(1).max(255),
   name: z.string().max(255).nullish(),
 });
 const BitbucketUserSchema = z.object({
+  uuid: z.string().max(255).nullish(),
+  account_id: z.string().max(255).nullish(),
   username: z.string().max(255).nullish(),
   nickname: z.string().max(255).nullish(),
   display_name: z.string().max(255).nullish(),
 });
+
+// Pull request lists (SDD-024 Task 04 Milestone B). Unknown fields are dropped; strings are
+// bounded here and cleaned before they leave the adapter.
+const GitHubPersonSchema = z.object({
+  id: z.number().int().nullish(),
+  login: z.string().max(255).nullish(),
+});
+const GitHubPullRequestSchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string().max(4096),
+  html_url: z.string().max(2048).nullish(),
+  draft: z.boolean().nullish(),
+  user: GitHubPersonSchema.nullish(),
+  head: z.object({ ref: z.string().max(1024) }),
+  base: z.object({ ref: z.string().max(1024) }),
+  created_at: z.string().max(64),
+  updated_at: z.string().max(64),
+  requested_reviewers: z.array(GitHubPersonSchema).max(500).nullish(),
+  requested_teams: z
+    .array(z.object({ name: z.string().max(255).nullish(), slug: z.string().max(255).nullish() }))
+    .max(500)
+    .nullish(),
+});
+const GitHubPullRequestListSchema = z.array(GitHubPullRequestSchema).max(100);
+
+const BitbucketPersonSchema = z.object({
+  uuid: z.string().max(255).nullish(),
+  account_id: z.string().max(255).nullish(),
+  nickname: z.string().max(255).nullish(),
+  display_name: z.string().max(255).nullish(),
+});
+const BitbucketBranchSchema = z
+  .object({ branch: z.object({ name: z.string().max(1024) }).nullish() })
+  .nullish();
+const BitbucketPullRequestSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string().max(4096),
+  draft: z.boolean().nullish(),
+  author: BitbucketPersonSchema.nullish(),
+  source: BitbucketBranchSchema,
+  destination: BitbucketBranchSchema,
+  created_on: z.string().max(64),
+  updated_on: z.string().max(64),
+  links: z.object({ html: z.object({ href: z.string().max(2048) }).nullish() }).nullish(),
+  reviewers: z.array(BitbucketPersonSchema).max(500).nullish(),
+  participants: z
+    .array(
+      z.object({
+        user: BitbucketPersonSchema.nullish(),
+        approved: z.boolean().nullish(),
+        state: z.string().max(64).nullish(),
+      }),
+    )
+    .max(1000)
+    .nullish(),
+});
+const BitbucketPullRequestPageSchema = z.object({
+  values: z.array(BitbucketPullRequestSchema).max(100),
+  next: z.string().max(4096).nullish(),
+});
+
+/** Control and bidirectional formatting characters could disguise what a title says. */
+const UNSAFE_TEXT = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
+function cleanText(value: string | null | undefined, max: number): string {
+  const cleaned = (value ?? '').replace(UNSAFE_TEXT, ' ').trim();
+  return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
+}
+
+function cleanOptional(value: string | null | undefined, max: number): string | null {
+  const cleaned = cleanText(value, max);
+  return cleaned === '' ? null : cleaned;
+}
+
+/** ISO 8601 as given when it parses, so ordering by string stays correct. */
+function cleanDate(value: string): string {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? new Date(0).toISOString() : new Date(time).toISOString();
+}
+
+function githubPerson(person: z.infer<typeof GitHubPersonSchema> | null | undefined) {
+  return {
+    id: person?.id == null ? null : String(person.id),
+    login: cleanOptional(person?.login, 255),
+    displayName: null,
+  } satisfies HostingApiPerson;
+}
+
+function bitbucketPerson(person: z.infer<typeof BitbucketPersonSchema> | null | undefined) {
+  return {
+    id: person?.uuid ?? person?.account_id ?? null,
+    login: cleanOptional(person?.nickname, 255),
+    displayName: cleanOptional(person?.display_name, 255),
+  } satisfies HostingApiPerson;
+}
+
+/** Only a link to the provider's own web page is kept (PLAN-062 R4). */
+function webUrl(value: string | null | undefined): string | null {
+  return value != null && isHostingWebUrl(value) ? value : null;
+}
 
 const MESSAGES = {
   GITHUB: {
@@ -39,7 +157,8 @@ interface Response {
 }
 
 /**
- * Read-only GitHub and Bitbucket Cloud REST calls (SDD-024 Task 04, FR-003, FR-022). Every
+ * Read-only GitHub and Bitbucket Cloud REST calls (SDD-024 Task 04, FR-003, FR-022), and
+ * the open pull request lists of Milestone B. Every
  * request has a timeout and a size limit, redirects are followed only on the same origin
  * so the Authorization header never leaves the provider, and answers are validated.
  * Tokens are never logged or put in URLs.
@@ -66,12 +185,105 @@ export class HttpHostingApi implements HostingApi {
     if (provider === 'GITHUB') {
       const user = GitHubUserSchema.safeParse(response.body);
       if (!user.success) throw this.invalidAnswer();
-      return { login: user.data.login, displayName: user.data.name ?? null };
+      return {
+        login: user.data.login,
+        displayName: user.data.name ?? null,
+        userId: user.data.id == null ? null : String(user.data.id),
+      };
     }
     const user = BitbucketUserSchema.safeParse(response.body);
     const login = user.success ? (user.data.username ?? user.data.nickname) : null;
     if (!user.success || !login) throw this.invalidAnswer();
-    return { login, displayName: user.data.display_name ?? null };
+    return {
+      login,
+      displayName: user.data.display_name ?? null,
+      userId: user.data.uuid ?? user.data.account_id ?? null,
+    };
+  }
+
+  async pullRequests(
+    provider: HostingProvider,
+    credential: HostingCredential,
+    owner: string,
+    name: string,
+  ): Promise<HostingApiPullRequestPage | null> {
+    const repository = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+    const perPage = HOSTING_PULL_REQUESTS_PER_REPOSITORY;
+    const path =
+      provider === 'GITHUB'
+        ? `repos/${repository}/pulls?state=open&sort=updated&direction=desc&per_page=${perPage}`
+        : `repositories/${repository}/pullrequests?state=OPEN&sort=-updated_on&pagelen=${perPage}` +
+          `&fields=${encodeURIComponent('+values.reviewers,+values.participants')}`;
+    const response = await this.get(provider, credential, path, PULL_REQUEST_PAGE_MAX_BYTES);
+    if (response.status === 404) return null;
+    if (response.status === 403 && !this.rateLimited(response)) {
+      throw new HostingApiError(
+        'PERMISSION_DENIED',
+        provider === 'GITHUB'
+          ? 'The token cannot read pull requests here. It needs Pull requests: read (or repo).'
+          : 'The token cannot read pull requests here. It needs the read:pullrequest scope.',
+      );
+    }
+    this.raise(provider, response);
+    return provider === 'GITHUB' ? this.githubPage(response) : this.bitbucketPage(response);
+  }
+
+  private githubPage(response: Response): HostingApiPullRequestPage {
+    const list = GitHubPullRequestListSchema.safeParse(response.body);
+    if (!list.success) throw this.invalidAnswer();
+    const items = list.data.map((item): HostingApiPullRequest => ({
+      number: item.number,
+      title: cleanText(item.title, TITLE_MAX),
+      url: webUrl(item.html_url),
+      author: githubPerson(item.user),
+      sourceBranch: cleanText(item.head.ref, BRANCH_MAX),
+      targetBranch: cleanText(item.base.ref, BRANCH_MAX),
+      draft: item.draft === true,
+      createdAt: cleanDate(item.created_at),
+      updatedAt: cleanDate(item.updated_at),
+      reviewers: (item.requested_reviewers ?? []).map(githubPerson),
+      teamReviewers: (item.requested_teams ?? [])
+        .map((team) => cleanText(team.name ?? team.slug, 255))
+        .filter((team) => team !== ''),
+    }));
+    // GitHub announces further pages only in the Link header.
+    const truncated = /<[^>]*>\s*;\s*rel="next"/.test(response.headers.get('link') ?? '');
+    return { items, truncated };
+  }
+
+  private bitbucketPage(response: Response): HostingApiPullRequestPage {
+    const page = BitbucketPullRequestPageSchema.safeParse(response.body);
+    if (!page.success) throw this.invalidAnswer();
+    const items = page.data.values.map((item): HostingApiPullRequest => {
+      // Bitbucket keeps reviewers who already answered; only pending ones are listed.
+      const answered = new Set(
+        (item.participants ?? [])
+          .filter(
+            (participant) =>
+              participant.approved === true ||
+              participant.state === 'approved' ||
+              participant.state === 'changes_requested',
+          )
+          .map((participant) => bitbucketPerson(participant.user).id)
+          .filter((id): id is string => id !== null),
+      );
+      return {
+        number: item.id,
+        title: cleanText(item.title, TITLE_MAX),
+        url: webUrl(item.links?.html?.href),
+        author: bitbucketPerson(item.author),
+        sourceBranch: cleanText(item.source?.branch?.name, BRANCH_MAX),
+        targetBranch: cleanText(item.destination?.branch?.name, BRANCH_MAX),
+        draft: item.draft === true,
+        createdAt: cleanDate(item.created_on),
+        updatedAt: cleanDate(item.updated_on),
+        reviewers: (item.reviewers ?? [])
+          .map(bitbucketPerson)
+          .filter((reviewer) => reviewer.id === null || !answered.has(reviewer.id)),
+        teamReviewers: [],
+      };
+    });
+    return { items, truncated: !!page.data.next };
   }
 
   async repositoryAccess(
@@ -137,6 +349,7 @@ export class HttpHostingApi implements HostingApi {
     provider: HostingProvider,
     credential: HostingCredential,
     path: string,
+    maxBytes = RESPONSE_MAX_BYTES,
   ): Promise<Response> {
     const base = this.bases[provider];
     let url = new URL(path, base);
@@ -176,12 +389,12 @@ export class HttpHostingApi implements HostingApi {
       return {
         status: response.status,
         headers: response.headers,
-        body: await this.json(response),
+        body: await this.json(response, maxBytes),
       };
     }
   }
 
-  private async json(response: globalThis.Response): Promise<unknown> {
+  private async json(response: globalThis.Response, maxBytes: number): Promise<unknown> {
     const reader = response.body?.getReader();
     if (reader === undefined) return null;
     const chunks: Uint8Array[] = [];
@@ -190,7 +403,7 @@ export class HttpHostingApi implements HostingApi {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > RESPONSE_MAX_BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
         throw new HostingApiError('ERROR', 'The provider sent an answer that is too large.');
       }

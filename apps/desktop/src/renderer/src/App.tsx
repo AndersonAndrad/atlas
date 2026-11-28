@@ -280,12 +280,30 @@ export function App() {
         });
         return;
       }
+      if (action.type === 'pull-requests') {
+        // The list lives in the Pull requests view; nothing to check first.
+        setView('pull-requests');
+        return;
+      }
       await unwrap(api().preflight.run(action.runId));
       openPreflight({ workspaceId: action.workspaceId, runId: action.runId });
     } catch {
       setNotice('What this notification refers to no longer exists.');
     }
   };
+
+  // A clicked system notification opens its target like the bell (SDD-009 Milestone B).
+  const openNotificationRef = useRef(openNotification);
+  useEffect(() => {
+    openNotificationRef.current = openNotification;
+  });
+  useEffect(
+    () =>
+      api().notifications.onActivated(
+        (notification) => void openNotificationRef.current(notification),
+      ),
+    [],
+  );
 
   const newSession = (projectId: string) => {
     setSessionRequest({ projectId, nonce: Date.now() });

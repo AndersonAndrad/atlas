@@ -128,10 +128,92 @@ command runs) or the repository folder.
 
 - No native notifications, deduplication windows or priorities yet (Milestone B); one
   notification per finished operation is guaranteed by operation id.
+  - Amendment 2026-11-28 (PLAN-065): Milestone B added system notifications, priorities and
+    grouping; see Part I-B.
 - No preferences, project overrides or Quiet Mode yet (Milestone C).
 - Quitting stops background work (R1); the quit dialog warns first.
 - Only the Engine host publishes; operations started by the CLI's own Engine are not
   notified.
+
+## Part I-B — Milestone B as implemented (PLAN-065)
+
+Approved 2026-11-28 by Anderson Andrade ("pode seguir"), PLAN-065 revision 1 as presented,
+with the recommendations for Q1–Q4. R1–R6 were presented but not acknowledged by ID. The
+reply also authorized starting before Milestone A was approved. Version 0.50.0, no schema
+change.
+
+### Decisions (Q1–Q4)
+
+- **Q1:** system notifications are on by default, for high priority only.
+- **Q2:** content is shown by default; **Hide content** is an option.
+- **Q3:** grouping window of 60 seconds.
+- **Q4:** normal priority (warnings) stays in ATLAS.
+
+### Priorities
+
+Derived from the type, so stored notifications need no change
+(`notificationPriority`):
+
+| Type            | Priority | System notification |
+| --------------- | -------- | ------------------- |
+| Action required | High     | Yes                 |
+| Error           | High     | Yes                 |
+| Warning         | Normal   | No                  |
+| Success, Info   | Low      | No                  |
+
+### System notifications
+
+- The Engine's `notifications` event carries the notification just published and its
+  grouping key. The desktop main process shows an Electron `Notification` when:
+  - its priority is high;
+  - the window is closed, hidden, minimized or not focused;
+  - **System notifications** is on and the system supports notifications.
+- **Content:** the title, and `source: message` as the body, cut to 120 and 300
+  characters. With **Hide content**, the title is the app name and the body only says that
+  something needs attention.
+- **Click:** the window is restored, shown and focused, and the renderer opens the
+  notification's target as the bell does (`notifications.onActivated`). When the window was
+  closed, a new one opens on its default view; the bell lists the notification.
+- **Grouping:** `CreateNotificationInput.dedupeKey` is optional and not stored. Within 60
+  seconds of the first one, a notification with the same key closes the previous system
+  notification and shows itself with `(+N more)`. Keys in use:
+  - `pull-requests:review-requested` (SDD-024 Task 04 Milestone D);
+  - `git-failed:<operation>:<repository>` for failed Git operations.
+- A failure to read the preferences or to show the notification is logged and never
+  affects the notification center.
+- On Windows the main process declares the AppUserModelId `dev.atlas.control`, the
+  `appId` of the installer, without which Windows shows no notifications.
+
+### Preferences
+
+- **Settings → Notifications:** **System notifications** (on) and **Hide content** (off,
+  available while system notifications are on).
+- Stored in application settings (`notifications.preferences`); unset or unreadable values
+  use the defaults. Engine methods `notifications.preferences` and
+  `notifications.setPreferences` (desktop only); renderer bridge
+  `atlas.notifications.preferences`, `setPreferences` and `onActivated`.
+
+### Tests
+
+- **`packages/notifications/tests/notifications.test.ts`:** priorities, the grouping key
+  handed to listeners and not stored, preferences with defaults and validation, the Git
+  failure key.
+- **`apps/desktop/tests/native-notifications.test.ts`:** high priority only, focus, minimized
+  and closed windows, preferences, hidden content, unsupported systems, grouping within a
+  minute, failures logged.
+- **`apps/desktop/tests/ipc.test.ts`:** preferences stored and validated.
+- **`tests/e2e/notifications.spec.ts`:** the Settings section keeps both preferences.
+  **`security.spec`** pins the new bridge methods.
+
+### Known limitations
+
+- The system notification itself is not covered by automated tests: Electron's
+  `Notification` is replaced in unit tests. macOS may ask for permission, an unsigned
+  development build may not show notifications, and Linux needs a notification daemon.
+- No sound settings, per-project preferences or Quiet Mode (Milestone C).
+- Agent events wait for SDD-004 Milestone B; the background task event contract of the
+  original Milestone B text was not changed.
+- A notification clicked after its window was closed opens ATLAS without opening its target.
 
 ## Part II — Remaining milestones
 

@@ -2,6 +2,7 @@ import type {
   HostingAccessState,
   HostingAccountState,
   HostingProvider,
+  HostingPullRequestScan,
   HostingRemoteKind,
 } from '@atlas/contracts';
 import type { Logger } from '@atlas/shared';
@@ -117,11 +118,14 @@ export class HostingApiError extends Error {
 
 /** Read-only provider calls; implemented in the Engine with timeouts and size limits. */
 export interface HostingApi {
-  /** The authenticated user, or a HostingApiError. */
+  /**
+   * The authenticated user, or a HostingApiError. `userId` is the provider's stable
+   * identifier (GitHub `id`, Bitbucket `uuid`), used to recognize the user in pull requests.
+   */
   verify(
     provider: HostingProvider,
     credential: HostingCredential,
-  ): Promise<{ login: string; displayName: string | null }>;
+  ): Promise<{ login: string; displayName: string | null; userId: string | null }>;
   /** Whether the account can read the repository; HostingApiError for other failures. */
   repositoryAccess(
     provider: HostingProvider,
@@ -129,6 +133,46 @@ export interface HostingApi {
     owner: string,
     name: string,
   ): Promise<'ACCESSIBLE' | 'NOT_FOUND'>;
+  /**
+   * The first page of open pull requests, most recently updated first (Milestone B); null
+   * when the account cannot see the repository, a HostingApiError for other failures.
+   */
+  pullRequests(
+    provider: HostingProvider,
+    credential: HostingCredential,
+    owner: string,
+    name: string,
+  ): Promise<HostingApiPullRequestPage | null>;
+}
+
+/** A person as a provider names them; `id` is the stable identifier when given. */
+export interface HostingApiPerson {
+  id: string | null;
+  login: string | null;
+  displayName: string | null;
+}
+
+/** An open pull request as read from a provider, already validated and cleaned. */
+export interface HostingApiPullRequest {
+  number: number;
+  title: string;
+  /** Only an https page on the provider's own web host; null otherwise. */
+  url: string | null;
+  author: HostingApiPerson;
+  sourceBranch: string;
+  targetBranch: string;
+  draft: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** People whose review is still pending. */
+  reviewers: HostingApiPerson[];
+  teamReviewers: string[];
+}
+
+export interface HostingApiPullRequestPage {
+  items: HostingApiPullRequest[];
+  /** The provider has more open pull requests than this page. */
+  truncated: boolean;
 }
 
 export interface HostingServiceDependencies {
@@ -143,4 +187,15 @@ export interface HostingServiceDependencies {
   clock: { now(): Date };
   generateId: () => string;
   logger: Logger;
+  /**
+   * Called after every pull request refresh, by hand or automatic (Milestones C and D);
+   * failures are the listener's to handle.
+   */
+  onPullRequestsRead?: (scan: HostingPullRequestScan) => Promise<void>;
+}
+
+/** Application settings as stored text (the Engine's settings table). */
+export interface HostingSettingsStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
 }

@@ -54,4 +54,5 @@ export const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   AGENT: 'Agent',
   SESSION: 'Session',
   BACKGROUND_TASK: 'Background task',
+  PULL_REQUEST: 'Pull request',
 };

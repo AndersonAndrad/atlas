@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { APP_DISPLAY_NAME } from '@atlas/contracts';
 import atlasLogo from '@/assets/atlas-logo.svg';
+import { useLastPullRequests } from '@/hosting/hooks/useLastPullRequests';
 import { cn } from '@/lib/utils';
 
 export type AppView =
@@ -80,7 +81,16 @@ interface SidebarProps {
   onAbout: () => void;
 }
 
+/** Pull requests waiting for the user's review in the last refresh (PLAN-064 Q4). */
+function useReviewRequestCount(): number {
+  const { scan } = useLastPullRequests();
+  return (scan?.pullRequests ?? []).filter(
+    (pullRequest) => pullRequest.relation === 'REVIEW_REQUESTED',
+  ).length;
+}
+
 export function Sidebar({ view, onNavigate, version, onAbout }: SidebarProps) {
+  const reviewRequests = useReviewRequestCount();
   return (
     <nav
       className="bg-sidebar text-sidebar-foreground border-sidebar-border flex w-14 shrink-0 flex-col border-r lg:w-48"
@@ -101,6 +111,11 @@ export function Sidebar({ view, onNavigate, version, onAbout }: SidebarProps) {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = item.view !== undefined && item.view === view;
+          const count = item.id === 'pull-requests' ? reviewRequests : 0;
+          const countLabel =
+            count === 1
+              ? '1 pull request waits for your review'
+              : `${count} pull requests wait for your review`;
           return (
             <li key={item.id}>
               {item.view !== undefined ? (
@@ -111,12 +126,34 @@ export function Sidebar({ view, onNavigate, version, onAbout }: SidebarProps) {
                     active && 'bg-sidebar-accent text-sidebar-accent-foreground font-medium',
                   )}
                   aria-current={active ? 'page' : undefined}
-                  title={item.label}
+                  title={count > 0 ? `${item.label}: ${countLabel}` : item.label}
                   onClick={() => onNavigate(item.view!)}
                 >
-                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="relative shrink-0">
+                    <Icon className="size-4" aria-hidden="true" />
+                    {count > 0 && (
+                      <span
+                        className="bg-primary text-primary-foreground absolute -top-1.5 -right-2 min-w-3.5 rounded-full px-1 text-center text-[9px] leading-3.5 font-semibold lg:hidden"
+                        aria-hidden="true"
+                      >
+                        {count > 99 ? '99+' : count}
+                      </span>
+                    )}
+                  </span>
                   <span className="hidden truncate lg:inline">{item.label}</span>
                   <span className="sr-only lg:hidden">{item.label}</span>
+                  {count > 0 && (
+                    <>
+                      <span
+                        className="bg-primary text-primary-foreground ml-auto hidden min-w-5 rounded-full px-1.5 text-center text-[10px] leading-4 font-semibold lg:inline"
+                        aria-hidden="true"
+                        data-testid="pull-requests-review-count"
+                      >
+                        {count > 99 ? '99+' : count}
+                      </span>
+                      <span className="sr-only">: {countLabel}</span>
+                    </>
+                  )}
                 </button>
               ) : (
                 <button

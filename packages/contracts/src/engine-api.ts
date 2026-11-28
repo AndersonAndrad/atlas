@@ -198,8 +198,10 @@ import {
 import {
   NotificationIdSchema,
   NotificationListQuerySchema,
+  NotificationPreferencesSchema,
   type BackgroundWork,
   type NotificationList,
+  type NotificationPreferences,
 } from './notification.js';
 import {
   CheckNoteLinksSchema,
@@ -247,9 +249,13 @@ import {
   CreateHostingAccountSchema,
   HostingAccountIdSchema,
   HostingRemoteRefSchema,
+  HostingPullRequestSettingsSchema,
+  RefreshHostingPullRequestsSchema,
   SetHostingRemoteAccountSchema,
   UpdateHostingAccountSchema,
   type HostingAccount,
+  type HostingPullRequestScan,
+  type HostingPullRequestSchedule,
   type HostingRemote,
   type HostingRepositoryScan,
 } from './hosting.js';
@@ -592,6 +598,9 @@ export const ENGINE_METHOD_PARAMS = {
   'notifications.markAllRead': z.tuple([]),
   'notifications.remove': z.tuple([NotificationIdSchema]),
   'notifications.clear': z.tuple([]),
+  // System notification preferences (SDD-009 Milestone B).
+  'notifications.preferences': z.tuple([]),
+  'notifications.setPreferences': z.tuple([NotificationPreferencesSchema]),
   'engine.backgroundWork': z.tuple([]),
   // Project Hub notes (SDD-010 Milestone A).
   'notes.list': z.tuple([NoteListQuerySchema]),
@@ -651,6 +660,12 @@ export const ENGINE_METHOD_PARAMS = {
   'hosting.setRemoteAccount': z.tuple([SetHostingRemoteAccountSchema]),
   'hosting.dismissRemote': z.tuple([HostingRemoteRefSchema]),
   'hosting.checkAccess': z.tuple([CheckHostingAccessSchema]),
+  // Open pull requests (Milestone B): fetched only when asked, kept in Engine memory.
+  'hosting.pullRequests': z.tuple([RefreshHostingPullRequestsSchema]),
+  'hosting.lastPullRequests': z.tuple([]),
+  // Automatic refresh (Milestones C and D): off by default.
+  'hosting.pullRequestSchedule': z.tuple([]),
+  'hosting.setPullRequestSettings': z.tuple([HostingPullRequestSettingsSchema]),
   // API Workbench (SDD-014 Milestone A): desktop only. The main process adds the window
   // and the files picked in it; renderer-supplied paths are never trusted alone.
   'http.collections': z.tuple([ListHttpCollectionsSchema]),
@@ -952,6 +967,8 @@ export interface EngineMethodResults {
   'notifications.markAllRead': null;
   'notifications.remove': null;
   'notifications.clear': null;
+  'notifications.preferences': NotificationPreferences;
+  'notifications.setPreferences': NotificationPreferences;
   'engine.backgroundWork': BackgroundWork;
   'notes.list': NoteList;
   'notes.get': ProjectNote;
@@ -1004,6 +1021,10 @@ export interface EngineMethodResults {
   'hosting.setRemoteAccount': HostingRemote;
   'hosting.dismissRemote': null;
   'hosting.checkAccess': HostingRepositoryScan;
+  'hosting.pullRequests': HostingPullRequestScan;
+  'hosting.lastPullRequests': HostingPullRequestScan | null;
+  'hosting.pullRequestSchedule': HostingPullRequestSchedule;
+  'hosting.setPullRequestSettings': HostingPullRequestSchedule;
   'http.collections': HttpCollection[];
   'http.createCollection': HttpCollection;
   'http.updateCollection': HttpCollection;

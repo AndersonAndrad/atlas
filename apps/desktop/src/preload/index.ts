@@ -7,6 +7,7 @@ import {
   type SessionChangedEvent,
   type TerminalEventMessage,
 } from '@atlas/contracts/ipc';
+import type { AtlasNotification } from '@atlas/contracts';
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 
 /** Subscribes to a main-process event without exposing the IpcRendererEvent. */
@@ -270,6 +271,11 @@ const api: AtlasApi = {
     markAllRead: () => ipcRenderer.invoke(IPC_CHANNELS.notificationsMarkAllRead),
     remove: (id) => ipcRenderer.invoke(IPC_CHANNELS.notificationsRemove, id),
     clear: () => ipcRenderer.invoke(IPC_CHANNELS.notificationsClear),
+    preferences: () => ipcRenderer.invoke(IPC_CHANNELS.notificationsPreferences),
+    setPreferences: (preferences) =>
+      ipcRenderer.invoke(IPC_CHANNELS.notificationsSetPreferences, preferences),
+    onActivated: (listener) =>
+      subscribe<AtlasNotification>(IPC_EVENT_CHANNELS.notificationActivated, listener),
   },
   projectFiles: {
     list: (input) => ipcRenderer.invoke(IPC_CHANNELS.filesList, input),
@@ -393,6 +399,12 @@ const api: AtlasApi = {
     setRemoteAccount: (input) => ipcRenderer.invoke(IPC_CHANNELS.hostingSetRemoteAccount, input),
     dismissRemote: (input) => ipcRenderer.invoke(IPC_CHANNELS.hostingDismissRemote, input),
     checkAccess: (input) => ipcRenderer.invoke(IPC_CHANNELS.hostingCheckAccess, input),
+    pullRequests: (input) => ipcRenderer.invoke(IPC_CHANNELS.hostingPullRequests, input),
+    lastPullRequests: () => ipcRenderer.invoke(IPC_CHANNELS.hostingLastPullRequests),
+    openPullRequest: (url) => ipcRenderer.invoke(IPC_CHANNELS.hostingOpenPullRequest, url),
+    pullRequestSchedule: () => ipcRenderer.invoke(IPC_CHANNELS.hostingPullRequestSchedule),
+    setPullRequestSettings: (settings) =>
+      ipcRenderer.invoke(IPC_CHANNELS.hostingSetPullRequestSettings, settings),
   },
   notes: {
     list: (query) => ipcRenderer.invoke(IPC_CHANNELS.notesList, query),
