@@ -723,7 +723,14 @@ export class TerminalService {
       const inside =
         available !== null &&
         (available === root || available.startsWith(root.endsWith(sep) ? root : root + sep));
-      cwd = inside ? available : root;
+      // A split of a terminal in one of the project's worktrees stays in that worktree.
+      const worktree =
+        inside || available === null
+          ? null
+          : await this.deps.workspaces
+              .resolveProjectWorktree(source.projectId, available)
+              .catch(() => null);
+      cwd = inside ? available : (worktree ?? root);
     } else {
       cwd = available ?? (await this.resolveStartDirectory(undefined, undefined));
     }
@@ -750,8 +757,13 @@ export class TerminalService {
     projectId: string | undefined,
     cwd: string | undefined,
   ): Promise<string> {
-    // Project terminals always start in the registered directory.
-    if (projectId !== undefined) return this.deps.workspaces.resolveProjectDirectory(projectId);
+    // Project terminals start in the registered directory, or in one of the project's
+    // registered worktrees (PLAN-067); never in another folder.
+    if (projectId !== undefined) {
+      return cwd === undefined
+        ? this.deps.workspaces.resolveProjectDirectory(projectId)
+        : this.deps.workspaces.resolveProjectWorktree(projectId, cwd);
+    }
     if (cwd !== undefined) return this.deps.workspaces.resolveDirectory(cwd);
     const { defaultWorkingDirectory } = await this.deps.settings.getPreferences();
     if (defaultWorkingDirectory !== null) {

@@ -8,8 +8,8 @@ terminals) implemented and validated with automated tests (PLAN-013 revision 1) 
 the developer's approval and a manual check with the real Claude Code and Codex CLIs.
 Stage A2 (headless execution and automatic outcome capture) depends on SDD-004
 Milestone B and has not started. Milestone B part 1, the AI Team leader and plan
-(PLAN-066), is implemented and awaits approval; the rest of Milestones B and C has not
-started.
+(PLAN-066), and part 2, teams in parallel Git worktrees (PLAN-067, FR-522), are implemented
+and await approval; the rest of Milestones B and C has not started.
 
 Part I documents the implementation (Part I-B: the AI Team). Part II preserves the
 specification as received.
@@ -404,9 +404,110 @@ request (draft) ──Analyze──► leader job (read-only) ──► plan (PL
 - Agents run one after another in terminals of the project folder, interactively, as in
   Execute with ATLAS; teams of different requests are not isolated from each other.
   Parallel teams in Git worktrees with a merge after commit are the next plan (PLAN-067).
+  - Amendment 2026-11-28 (PLAN-067): teams now work in their own worktrees; see Part I-C.
 - The leader's plan is a model's proposal: it is shown for review and nothing runs without
   **Run team**.
 - Tested with a fake CLI; a manual check with the real Claude Code and Codex is pending.
+
+# Part I-C — Milestone B part 2: parallel teams in worktrees (PLAN-067, FR-522)
+
+Approved 2026-11-28 by Anderson Andrade ("pode seguir sem problema, reconheço os riscos"),
+PLAN-067 revision 1, with the recommendations for Q1–Q6; risks R1–R8 acknowledged as a
+whole. Version 0.52.0, schema v27.
+
+## Decisions (Q1–Q6)
+
+- **Q1:** worktrees live next to the repository, in `<repository>.worktrees/<name>`.
+- **Q2:** the setup command is suggested from the lockfile and can be edited or left empty.
+- **Q3:** Run team uses an isolated worktree by default in Git projects.
+- **Q4:** a team without a worktree is refused while another one works in the project folder.
+- **Q5:** removing a worktree offers to delete its branch (checked), only when merged.
+- **Q6:** merging needs the project folder on the base branch and without uncommitted changes.
+
+## Flow
+
+```text
+Run team (isolated) ─► worktree: new branch atlas/team/<name>-<id> from <base>
+                      ─► setup command as a COMMAND job in the worktree (optional)
+                      ─► agents in terminals of the worktree (handoff and evidence from it)
+user reviews and commits in the worktree ─► Merge into <base> (project folder) ─► Remove
+```
+
+## Worktrees
+
+- **Creation** (`git worktree add -b <branch> -- <path> <base>`): the branch name comes from
+  the request title (letters, digits and dashes, 40 at most) and six characters of the id;
+  Git validates it. The base must be a local branch; an existing folder or branch is refused.
+  Each worktree is registered (migration v27, `project_worktrees`) with its project, path,
+  branch, base and request.
+- **Where things run:** a project terminal may start in a registered, active worktree of
+  that project that Git still lists; any other folder is refused (R7), also for splits. COMMAND
+  jobs take an optional `worktreeId` and run there. A team stores its worktree; its members'
+  terminals, sessions and Git evidence use it, while the shared context stays the project's.
+  For a project in a subfolder of its repository, the same subfolder of the worktree is used.
+- **Git view:** active worktrees are known repositories of their project, so they can be
+  reviewed and committed there, with the project's commit settings.
+- **Merge:** refused while the worktree has staged or unstaged changes (untracked files are
+  ignored), when the base already has every commit, or when the project folder is not on the
+  base branch; then a plain `git merge --no-edit` in the project folder, with conflicts
+  reported as for any merge (ADR-073). The worktree stays active: work can continue and be
+  merged again.
+- **Removal:** refused while a team works there or terminals are open in it. With
+  uncommitted changes (untracked included) it is refused and lists up to 20 files, unless the
+  user confirms discarding them (`git worktree remove --force`). The branch is deleted only
+  when the base has all its commits; otherwise it is kept and the answer says so. A folder
+  deleted outside ATLAS is pruned.
+- **Parallel teams:** different requests run at the same time in their worktrees. Approving a
+  team without a worktree fails while another team without one is active in the same project.
+
+## AI Team
+
+- Run team offers **Work in an isolated worktree** (checked in Git projects), the base branch
+  (the current one by default) and the setup command. With a setup command the request stays
+  planned with a preparation (its job id); the team starts when the job completes, and a
+  failed, cancelled or interrupted setup is reported so that Run team retries in the same
+  worktree. A request that has a worktree always runs there.
+- The **Worktrees** entry of the AI Team screen lists the project's worktrees; the request
+  shows its own. Each card shows the branch, folder, base, commits to merge and uncommitted
+  files, and offers Review in Git, Open terminal, Merge into the base and Remove.
+
+## Contracts
+
+- **Engine methods** (desktop only): `worktrees.list`, `merge`, `remove` and `openTerminal`;
+  renderer bridge `atlas.worktrees`; `worktrees` client event.
+- `CreateTerminalInput` accepts `projectId` with `cwd` (a registered worktree of the project).
+- `CreateJobInput` COMMAND: `worktreeId`. `ApproveTeamPlanInput.worktreeId`,
+  `TeamExecution.worktree`. `ExecuteTeamRequestInput.worktree` (`baseBranch`,
+  `setupCommand`); `TeamRequest.worktreeId` and `preparation`; `TeamRequestOptions.git`.
+- Git operation kinds `add-worktree`, `remove-worktree` and `delete-branch`.
+
+## Tests
+
+- **`apps/engine/tests/git-worktrees.test.ts`** (real Git): parsing, creation, commits ahead,
+  merge, safe and forced removal, branch deletion only when merged, invalid input.
+- **`apps/engine/tests/worktrees.test.ts`** (Engine, real Git): sibling folder and names,
+  terminal folders, Git view authorization, merge rules, removal with confirmation, kept
+  unmerged branches, folders deleted outside ATLAS, CLI refusal.
+- **`apps/engine/tests/jobs.test.ts`:** a COMMAND job in a worktree.
+- **`apps/engine/tests/team-execution.test.ts`:** members and evidence in the worktree; teams
+  side by side only with worktrees.
+- **`packages/context/tests/team-request.test.ts`:** worktree at once, setup job, failure and
+  retry in the same worktree.
+- **`packages/terminal/tests/terminal-service.test.ts`:** project terminals and splits in a
+  registered worktree, never elsewhere.
+- **`packages/persistence/tests/project-worktrees.test.ts`:** v26 → v27, one open worktree
+  per path, history, cascade.
+- **`tests/e2e/team-requests.spec.ts`:** a team in its worktree, a commit there, the merge.
+  **`security.spec`** pins the bridge.
+
+## Known limitations
+
+- Each worktree is a full checkout; dependencies are installed again by its setup command.
+- Files Git does not track (`.env` and similar) are not in the worktree.
+- Preflight, Git monitoring and the projects list still look at the project folder.
+- Merge conflicts between parallel teams are resolved by the user, as for any merge.
+- Tested with real Git and a fake AI CLI; a manual check with the real Claude Code and Codex
+  is pending.
 
 # Part II — Specification as received
 

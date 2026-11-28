@@ -71,6 +71,9 @@ describe('TerminalGroups', () => {
       shells: new FakeShellProvider(),
       workspaces: {
         resolveProjectDirectory: async () => '/work',
+        resolveProjectWorktree: async () => {
+          throw new Error('no worktrees');
+        },
         resolveDirectory: async (directory) => directory,
         assertProjectExists: async () => undefined,
         homeDirectory: () => '/home/me',

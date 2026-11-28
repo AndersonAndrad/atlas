@@ -25,6 +25,7 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
       dockerKeys: Object.keys((w.atlas as { docker: object }).docker).sort(),
       hostingKeys: Object.keys((w.atlas as { hosting: object }).hosting).sort(),
       teamRequestKeys: Object.keys((w.atlas as { teamRequests: object }).teamRequests).sort(),
+      worktreeKeys: Object.keys((w.atlas as { worktrees: object }).worktrees).sort(),
       httpKeys: Object.keys((w.atlas as { http: object }).http).sort(),
       extensionKeys: Object.keys((w.atlas as { extensions: object }).extensions).sort(),
       projectFileKeys: Object.keys((w.atlas as { projectFiles: object }).projectFiles).sort(),
@@ -62,7 +63,10 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
       'teamRequests',
       'terminals',
       'usage',
+      'worktrees',
     ],
+    // Worktrees (PLAN-067) are named by id; nothing takes a folder from the window.
+    worktreeKeys: ['list', 'merge', 'openTerminal', 'remove'],
     // AI Team (PLAN-066): requests and their plans by id; nothing runs a command.
     teamRequestKeys: [
       'analyze',

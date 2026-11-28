@@ -947,6 +947,115 @@ export class GitWorkspaceService {
     return outcome.operation;
   }
 
+  // -------------------------------------------------------------------------
+  // Worktrees of AI teams (PLAN-067)
+  // -------------------------------------------------------------------------
+
+  /** `git worktree list --porcelain`: every worktree of the repository, the main one first. */
+  async worktrees(repositoryRoot: string): Promise<GitWorktreeEntry[]> {
+    return parseWorktreeList(await this.read(repositoryRoot, ['worktree', 'list', '--porcelain']));
+  }
+
+  /**
+   * Creates `path` as a new worktree on the new branch `branch`, started from the local
+   * branch `base`. The folder must not exist; Git refuses a branch name that exists.
+   */
+  async addWorktree(
+    repositoryRoot: string,
+    input: { path: string; branch: string; base: string },
+  ): Promise<GitOperation> {
+    await this.requireBranchName(repositoryRoot, input.branch);
+    const list = await this.branches(repositoryRoot);
+    if (!list.local.some((branch) => branch.name === input.base)) {
+      throw invalid('baseBranch', 'Choose an existing local branch to start from.');
+    }
+    if (list.local.some((branch) => branch.name === input.branch)) {
+      throw invalid('branch', 'A branch with this name already exists.');
+    }
+    const outcome = await this.mutate(
+      repositoryRoot,
+      'add-worktree',
+      ['index'],
+      false,
+      async () => {
+        await this.write(
+          repositoryRoot,
+          ['worktree', 'add', '-b', input.branch, '--', input.path, input.base],
+          { timeoutMs: this.timeouts.commit },
+        );
+        return { summary: `Created worktree ${input.branch} from ${input.base}.`, value: null };
+      },
+    );
+    return outcome.operation;
+  }
+
+  /**
+   * Removes a worktree that Git lists for this repository (never the main one). Without
+   * `force`, Git refuses one with uncommitted changes, which are then kept.
+   */
+  async removeWorktree(
+    repositoryRoot: string,
+    input: { path: string; force: boolean },
+  ): Promise<GitOperation> {
+    const entries = await this.worktrees(repositoryRoot);
+    const entry = entries.find((item) => item.path === input.path);
+    if (entry === undefined || entry === entries[0]) {
+      throw invalid('worktreeId', 'This folder is not a worktree of the project.');
+    }
+    const outcome = await this.mutate(
+      repositoryRoot,
+      'remove-worktree',
+      ['index'],
+      false,
+      async () => {
+        await this.write(repositoryRoot, [
+          'worktree',
+          'remove',
+          ...(input.force ? ['--force'] : []),
+          '--',
+          input.path,
+        ]);
+        return {
+          summary: `Removed the worktree of ${entry.branch ?? 'a detached HEAD'}.`,
+          value: null,
+        };
+      },
+    );
+    return outcome.operation;
+  }
+
+  /** Forgets worktrees whose folders were deleted outside Git. */
+  async pruneWorktrees(repositoryRoot: string): Promise<void> {
+    await this.write(repositoryRoot, ['worktree', 'prune']);
+  }
+
+  /** Commits of `branch` that `base` does not have; null when either cannot be resolved. */
+  async commitsAhead(repositoryRoot: string, base: string, branch: string): Promise<number | null> {
+    const result = await this.read(
+      repositoryRoot,
+      ['rev-list', '--count', `refs/heads/${base}..refs/heads/${branch}`],
+      [0, 128],
+    );
+    if (result.exitCode !== 0) return null;
+    const count = Number(result.stdout.trim());
+    return Number.isInteger(count) ? count : null;
+  }
+
+  /**
+   * Deletes a local branch only when it is merged into `into` (`git branch -d` semantics,
+   * checked against `into` rather than HEAD). Returns false when it was kept.
+   */
+  async deleteMergedBranch(repositoryRoot: string, name: string, into: string): Promise<boolean> {
+    const ahead = await this.commitsAhead(repositoryRoot, into, name);
+    if (ahead !== 0) return false;
+    await this.mutate(repositoryRoot, 'delete-branch', ['index'], false, async () => {
+      // -D is safe here: the branch has no commit that `into` lacks.
+      await this.write(repositoryRoot, ['branch', '-D', '--', name]);
+      return { summary: `Deleted ${name}, merged into ${into}.`, value: null };
+    });
+    return true;
+  }
+
   /** Commits `branch` would bring into the current branch, from local refs. */
   async mergePreview(repositoryRoot: string, branch: string): Promise<GitMergePreview> {
     await this.requireMergeSource(repositoryRoot, branch);
@@ -2037,4 +2146,37 @@ export function toFailure(error: unknown): GitOperationFailure {
           );
     }
   }
+}
+
+/** A worktree as `git worktree list --porcelain` reports it. */
+export interface GitWorktreeEntry {
+  path: string;
+  head: string | null;
+  /** Short branch name; null when detached. */
+  branch: string | null;
+  bare: boolean;
+  /** Git can no longer find its folder. */
+  prunable: boolean;
+}
+
+export function parseWorktreeList(text: string): GitWorktreeEntry[] {
+  const entries: GitWorktreeEntry[] = [];
+  let current: GitWorktreeEntry | null = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('worktree ')) {
+      current = { path: line.slice(9), head: null, branch: null, bare: false, prunable: false };
+      entries.push(current);
+    } else if (current === null) {
+      continue;
+    } else if (line.startsWith('HEAD ')) {
+      current.head = line.slice(5);
+    } else if (line.startsWith('branch ')) {
+      current.branch = line.slice(7).replace(/^refs\/heads\//, '');
+    } else if (line === 'bare') {
+      current.bare = true;
+    } else if (line === 'prunable' || line.startsWith('prunable ')) {
+      current.prunable = true;
+    }
+  }
+  return entries;
 }

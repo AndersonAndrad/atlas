@@ -81,6 +81,11 @@ describe('TerminalService', () => {
           if (projectId === UNKNOWN_PROJECT) throw new AtlasError('PROJECT_NOT_FOUND');
           return `/work/${projectId.slice(0, 1)}`;
         },
+        // Registered worktrees of the tests live under /trees/<project initial>/ (PLAN-067).
+        resolveProjectWorktree: async (projectId, directory) => {
+          if (directory.startsWith(`/trees/${projectId.slice(0, 1)}/`)) return directory;
+          throw new AtlasError('VALIDATION_FAILED', 'Not a worktree of this project.');
+        },
         resolveDirectory: async (directory) => {
           if (directory.startsWith('/missing')) throw new AtlasError('PROJECT_PATH_UNAVAILABLE');
           return directory.replace(/\/+$/, '') || '/';
@@ -185,6 +190,23 @@ describe('TerminalService', () => {
         cwd: '/work/1',
         splitFallbackFrom: '/tmp',
       });
+    });
+
+    it('opens project terminals in a registered worktree and keeps splits there (PLAN-067)', async () => {
+      const source = await service.create({ projectId: PROJECT_A, cwd: '/trees/1/prefs' });
+      expect(source).toMatchObject({ projectId: PROJECT_A, cwd: '/trees/1/prefs' });
+      expect(spawner.last().options.cwd).toBe('/trees/1/prefs');
+      cwds.set(source.pid!, '/trees/1/prefs/src');
+      const split = await service.create({ fromSessionId: source.id });
+      expect(split).toMatchObject({ projectId: PROJECT_A, cwd: '/trees/1/prefs/src' });
+      expect(split.splitFallbackFrom).toBeUndefined();
+      // Never another folder, nor another project's worktree.
+      await expect(service.create({ projectId: PROJECT_A, cwd: '/tmp' })).rejects.toMatchObject({
+        code: 'VALIDATION_FAILED',
+      });
+      await expect(
+        service.create({ projectId: PROJECT_A, cwd: '/trees/2/other' }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     });
 
     it('does not take a sibling folder sharing the project prefix for the project', async () => {

@@ -1046,3 +1046,26 @@ superseded decisions are marked, not deleted.
 - **Consequences**:
   - Agents run sequentially in the project folder until worktree isolation exists.
   - Rolling back to 0.50.0 needs a database copy; `team-plan` jobs are unknown to it.
+
+## ADR-078 — AI teams work in registered Git worktrees next to the repository (PLAN-067)
+
+- **Context**: The user wants several AI teams to change one project at the same time and to
+  merge each team's work after committing it. Teams ran in the project folder, so two teams
+  would change the same files.
+- **Decision**:
+  - Run team creates a Git worktree on a new `atlas/team/…` branch from a local base branch,
+    in `<repository>.worktrees/<name>` next to the repository, and registers it (migration
+    v27).
+  - Only registered, active worktrees that Git still lists may host a project's terminals,
+    COMMAND jobs and team members; the Git view treats them as repositories of their project.
+  - Merging is a plain `git merge` in the project folder, on the base branch and clean;
+    removing refuses to discard uncommitted work without confirmation and deletes the branch
+    only when merged.
+  - A team without a worktree cannot start while another one works in the project folder.
+- **Alternatives**: a clone per team (rejected: disk, network and duplicated remotes); branches
+  in the same folder (rejected: no parallel work); worktrees in the ATLAS data folder
+  (rejected by Q1: editors and IDEs would not find them next to the project).
+- **Consequences**:
+  - Project terminals may start outside the project folder, in its worktrees only.
+  - Each worktree needs its own dependencies and untracked files.
+  - Rolling back to 0.51.0 needs a database copy; Git keeps the worktrees and branches.

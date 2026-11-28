@@ -456,6 +456,7 @@ export function App() {
                 onOpenTask={(projectId, taskId) =>
                   openContext({ projectId, action: 'task', taskId })
                 }
+                onOpenGit={(repositoryRoot) => openGit({ repositoryRoot })}
               />
             )}
             {view === 'preflight' && (

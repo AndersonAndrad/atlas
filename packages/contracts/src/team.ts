@@ -167,6 +167,8 @@ export const ApproveTeamPlanSchema = z.strictObject({
       'Each role can appear once.',
     ),
   advance: z.enum(TEAM_ADVANCE_MODES).default('automatic'),
+  /** The members work in this registered worktree of the project (PLAN-067). */
+  worktreeId: Id.optional(),
   /** Preflight at the end, with the checks the user authorized in the preview. */
   preflight: z
     .strictObject({
@@ -282,6 +284,11 @@ export interface TeamExecution {
   advance: TeamAdvanceMode;
   /** The terminal group the members open in; null when none could be created. */
   terminalGroupId: string | null;
+  /**
+   * The worktree the members work in (PLAN-067); absent or null in the project folder, as
+   * every team approved before 0.52.0.
+   */
+  worktree?: { id: string; path: string; branch: string } | null;
   stages: TeamStage[];
   /** Index of the stage running or waiting; null when none. */
   currentStage: number | null;

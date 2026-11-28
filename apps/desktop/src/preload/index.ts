@@ -450,6 +450,13 @@ const api: AtlasApi = {
     cancel: (id) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsCancel, id),
     execute: (input) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsExecute, input),
   },
+  worktrees: {
+    list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.worktreesList, { projectId }),
+    merge: (worktreeId) => ipcRenderer.invoke(IPC_CHANNELS.worktreesMerge, { worktreeId }),
+    remove: (input) => ipcRenderer.invoke(IPC_CHANNELS.worktreesRemove, input),
+    openTerminal: (worktreeId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.worktreesOpenTerminal, { worktreeId }),
+  },
   app: {
     info: () => ipcRenderer.invoke(IPC_CHANNELS.appInfo),
     copyText: (text, target) => ipcRenderer.invoke(IPC_CHANNELS.copyText, text, target),

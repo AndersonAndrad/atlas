@@ -485,6 +485,10 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
     [IPC_CHANNELS.teamRequestsAnalyze, 'teamRequests.analyze'],
     [IPC_CHANNELS.teamRequestsCancel, 'teamRequests.cancel'],
     [IPC_CHANNELS.teamRequestsExecute, 'teamRequests.execute'],
+    [IPC_CHANNELS.worktreesList, 'worktrees.list'],
+    [IPC_CHANNELS.worktreesMerge, 'worktrees.merge'],
+    [IPC_CHANNELS.worktreesRemove, 'worktrees.remove'],
+    [IPC_CHANNELS.worktreesOpenTerminal, 'worktrees.openTerminal'],
     [IPC_CHANNELS.aiAttach, 'ai.attach'],
     // Quick commands and project actions (PLAN-023).
     [IPC_CHANNELS.quickCommandsList, 'quickCommands.list'],

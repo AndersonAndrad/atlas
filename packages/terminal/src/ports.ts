@@ -76,6 +76,11 @@ export interface WorkspaceResolver {
    */
   resolveProjectDirectory(projectId: string): Promise<string>;
   /**
+   * The realpath of `path` when it is (inside) a worktree ATLAS registered for the project
+   * and Git still lists it (PLAN-067). Throws a validation error otherwise.
+   */
+  resolveProjectWorktree(projectId: string, path: string): Promise<string>;
+  /**
    * Validates an absolute directory for a standalone terminal and returns its
    * realpath. Throws a path validation or availability error otherwise.
    */

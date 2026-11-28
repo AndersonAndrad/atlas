@@ -26,6 +26,8 @@ const request = (id: string, overrides: Partial<StoredTeamRequest> = {}): Stored
   failure: null,
   taskId: null,
   teamExecutionId: null,
+  worktreeId: null,
+  preparation: null,
   createdAt: '2026-11-28T10:00:00.000Z',
   updatedAt: '2026-11-28T10:00:00.000Z',
   analyzedAt: null,
@@ -66,7 +68,7 @@ describe('AI Team requests in SQLite (migration v26)', () => {
     expect(getSchemaVersion(db)).toBe(25);
     db.close();
     db = openDatabase({ filePath: file });
-    expect(getSchemaVersion(db)).toBe(26);
+    expect(getSchemaVersion(db)).toBe(27);
     expect(db.prepare('SELECT COUNT(*) AS n FROM team_requests').get()).toEqual({ n: 0 });
   });
 

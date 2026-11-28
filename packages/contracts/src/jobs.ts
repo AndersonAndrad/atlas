@@ -91,6 +91,8 @@ export type JobPayload =
       timeoutMinutes: number;
       /** The user confirmed the warnings ATLAS showed for this command. */
       confirmedDangerous: boolean;
+      /** Runs in this registered worktree of the project instead of its folder (PLAN-067). */
+      worktreeId?: string;
     }
   | {
       type: 'PREFLIGHT';
@@ -206,6 +208,8 @@ export const CreateCommandJobSchema = z.strictObject({
   priority: z.enum(JOB_PRIORITIES).default('NORMAL'),
   /** Required when ATLAS warns about the command (JOB_CONFIRMATION_REQUIRED). */
   confirmDangerous: z.boolean().default(false),
+  /** A registered worktree of the project to run in (PLAN-067). */
+  worktreeId: z.uuid().optional(),
 });
 
 export const CreatePreflightJobSchema = z.strictObject({

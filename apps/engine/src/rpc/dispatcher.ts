@@ -459,6 +459,10 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
     'teamRequests.analyze': ([input]: [unknown]) => engine.teamRequests.analyze(input),
     'teamRequests.cancel': ([id]: [unknown]) => engine.teamRequests.cancel(id),
     'teamRequests.execute': ([input]: [unknown]) => engine.teamRequests.execute(input),
+    'worktrees.list': ([input]: [unknown]) => engine.worktrees.list(input),
+    'worktrees.merge': ([input]: [unknown]) => engine.worktrees.merge(input),
+    'worktrees.remove': ([input]: [unknown]) => engine.worktrees.remove(input),
+    'worktrees.openTerminal': ([input]: [unknown]) => engine.worktrees.openTerminal(input),
     'quickCommands.list': () => engine.quickCommands.list(),
     'quickCommands.create': ([input]: [unknown]) => engine.quickCommands.create(input),
     'quickCommands.update': ([id, input]: [string, unknown]) =>

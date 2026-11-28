@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-11-28 — PLAN-066 (AI Team: a read-only leader plans agents for a request).
+Last updated: 2026-11-28 — PLAN-067 (AI teams in parallel Git worktrees, merged after commit).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -84,7 +84,34 @@ request refresh and review request notifications) is implemented and awaits appr
 0.49.0 (schema v25). PLAN-065 (SDD-009 Milestone B: system notifications) is implemented and
 awaits approval. Version 0.50.0 (schema v25). PLAN-066 (AI Team: requests, a read-only leader
 that plans the agents, an AI instance per agent) is implemented and awaits approval. Version
-0.51.0 (schema v26).
+0.51.0 (schema v26). PLAN-067 (AI teams in their own Git worktrees, side by side, merged
+into the base branch after the user commits) is implemented and awaits approval. Version
+0.52.0 (schema v27).
+
+## PLAN-067 — Teams in parallel worktrees, merged after commit
+
+- Approved 2026-11-28 by Anderson Andrade ("pode seguir sem problema, reconheço os riscos"),
+  with the recommendations for Q1–Q6; the risks R1–R8 were acknowledged as a whole, not by
+  ID. Details: SDD-005 Part I-C (FR-522) and ADR-078.
+- What changed:
+  - **Run team** works in an isolated worktree by default in Git projects: a new
+    `atlas/team/…` branch from a chosen base, in `<repository>.worktrees/<name>` next to the
+    project, with an optional setup command (suggested from the lockfile) run as a job before
+    the first agent.
+  - Teams of different requests work side by side; a team without a worktree is refused
+    while another one works in the project folder.
+  - **Worktrees** in the AI Team screen: review in Git, open a terminal there, merge into the
+    base (the project folder must be on it and clean), remove (never discarding uncommitted
+    work without confirmation; the branch is deleted only when merged).
+  - Project terminals, COMMAND jobs and the Git view accept the project's registered
+    worktrees, and only those.
+- Migration v27 (`project_worktrees`). Rolling back to 0.51.0 needs a database copy taken
+  before 0.52.0 first ran; worktree folders and branches stay in Git and can be removed with
+  `git worktree remove`.
+- Validation: unit, real Git and Engine tests. The E2E specs were updated but not run in this
+  session (Docker was not running).
+- Next: PLAN-068 (specialists per area of the system), then autonomous agents (SDD-004 B /
+  SDD-005 A2).
 
 ## PLAN-066 — AI Team: leader, plan, agents and requests for later
 

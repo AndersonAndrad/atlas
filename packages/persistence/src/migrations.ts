@@ -1267,4 +1267,29 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX team_requests_analyzing ON team_requests (status) WHERE status = 'ANALYZING';
     `,
   },
+  {
+    version: 27,
+    name: 'project_worktrees',
+    // Git worktrees ATLAS created for AI teams (PLAN-067). Only registered worktrees can host
+    // a project's terminals, jobs and teams. Rows stay after removal as history and are
+    // deleted with their project; one active worktree per path.
+    sql: `
+      CREATE TABLE project_worktrees (
+        id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+        project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+        path TEXT NOT NULL CHECK (length(path) BETWEEN 1 AND 4096),
+        branch TEXT NOT NULL CHECK (length(branch) BETWEEN 1 AND 255),
+        base_branch TEXT NOT NULL CHECK (length(base_branch) BETWEEN 1 AND 255),
+        team_request_id TEXT CHECK (team_request_id IS NULL OR length(team_request_id) = 36),
+        status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'REMOVED')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        merged_at TEXT,
+        removed_at TEXT
+      ) STRICT;
+      CREATE INDEX project_worktrees_project ON project_worktrees (project_id, created_at);
+      CREATE UNIQUE INDEX project_worktrees_active_path ON project_worktrees (path)
+        WHERE status <> 'REMOVED';
+    `,
+  },
 ];

@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BackgroundJob, JobStatus, PreflightCheck, TerminalEvent } from '@atlas/contracts';
@@ -236,6 +237,25 @@ describe.skipIf(!posix)('Engine background jobs (SDD-012 Milestone A)', { timeou
     mkdirSync(flag);
     expect((await finished(second.id)).status).toBe('COMPLETED');
     expect((await finished(first.id)).status).toBe('COMPLETED');
+  });
+
+  it('runs a command in a registered worktree of the project (PLAN-067)', async () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=Ana', '-c', 'user.email=ana@example.com', ...args], {
+        cwd: workspace,
+      });
+    git('init', '-q', '-b', 'main');
+    writeFileSync(path.join(workspace, 'a.txt'), 'a\n');
+    git('add', 'a.txt');
+    git('commit', '-qm', 'chore: base');
+    const worktree = await engine.worktrees.create({ projectId, name: 'setup' });
+    const job = await command('pwd', { worktreeId: worktree.id });
+    expect(job.workspacePath).toBe(worktree.path);
+    expect(await finished(job.id)).toMatchObject({ status: 'COMPLETED' });
+    expect(await output(job.id)).toContain(path.basename(worktree.path));
+    await expect(
+      command('pwd', { worktreeId: '00000000-0000-4000-8000-0000000000ff' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 
   it('refuses commands of removed projects and unavailable folders', async () => {

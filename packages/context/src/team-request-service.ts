@@ -9,6 +9,8 @@ import {
   parseInput,
   type AiProvider,
   type ApproveTeamPlanInput,
+  type ProjectWorktree,
+  type TeamAdvanceMode,
   type TeamExecution,
   type TeamExecutionStatus,
   type TeamRequest,
@@ -28,8 +30,17 @@ import {
 
 const PROVIDER_NAMES: Record<AiProvider, string> = { claude: 'Claude Code', codex: 'Codex' };
 
+/** The user's Run team choice, kept while the worktree is prepared (PLAN-067). */
+interface PendingExecution {
+  executionRequestId: string;
+  agents: { key: string; provider: AiProvider; profileId: string | null }[];
+  advance: TeamAdvanceMode;
+}
+
 /** A request as stored; the team's status is read from its execution when listed. */
-export type StoredTeamRequest = Omit<TeamRequest, 'teamStatus'>;
+export type StoredTeamRequest = Omit<TeamRequest, 'teamStatus'> & {
+  pendingExecution?: PendingExecution | null;
+};
 
 export interface TeamRequestStore {
   /** Newest first. */
@@ -94,6 +105,19 @@ export interface TeamRequestServiceDependencies {
   tasks: {
     create(projectId: string, input: { title: string; objective: string }): Promise<{ id: string }>;
   };
+  /** Git worktrees of teams (PLAN-067). */
+  worktrees: {
+    create(input: {
+      projectId: string;
+      baseBranch?: string;
+      name: string;
+      teamRequestId: string;
+    }): Promise<ProjectWorktree>;
+    /** Queues the setup command in the worktree as a COMMAND job. */
+    setup(projectId: string, worktreeId: string, command: string): Promise<{ id: string }>;
+  };
+  /** What a worktree can start from; null when the project is not a Git repository. */
+  gitOptions(projectId: string): Promise<TeamRequestOptions['git']>;
   teams: {
     approve(input: ApproveTeamPlanInput): Promise<TeamExecution>;
     status(teamExecutionId: string): Promise<TeamExecutionStatus | null>;
@@ -121,11 +145,12 @@ export class TeamRequestService {
   constructor(private readonly deps: TeamRequestServiceDependencies) {}
 
   async options(projectId: string): Promise<TeamRequestOptions> {
-    const [claude, codex, profiles, requests] = await Promise.all([
+    const [claude, codex, profiles, requests, git] = await Promise.all([
       this.deps.runner.availability('claude'),
       this.deps.runner.availability('codex'),
       this.deps.profileOptions(),
       this.deps.store.listForProject(projectId),
+      this.deps.gitOptions(projectId).catch(() => null),
     ]);
     return {
       providers: [
@@ -134,6 +159,7 @@ export class TeamRequestService {
       ],
       profiles,
       lastLeader: requests[0]?.leader ?? null,
+      git,
     };
   }
 
@@ -163,6 +189,8 @@ export class TeamRequestService {
         failure: null,
         taskId: null,
         teamExecutionId: null,
+        worktreeId: null,
+        preparation: null,
         createdAt: now,
         updatedAt: now,
         analyzedAt: null,
@@ -253,59 +281,166 @@ export class TeamRequestService {
       if (request.status !== 'PLANNED' || request.plan === null) {
         throw invalid('id', 'Analyze the request and review its plan first.');
       }
+      if (request.preparation !== null && request.preparation.failure === null) {
+        throw invalid('id', 'The worktree is being prepared; the team starts when it is ready.');
+      }
       const plan = request.plan;
       const unknown = value.agents.find(
         (agent) => !plan.agents.some((item) => item.key === agent.key),
       );
       if (unknown !== undefined) throw invalid('agents', 'The plan changed. Review it again.');
-      const order = plan.agents.map((agent) => agent.key);
-      const chosen = [...value.agents].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-      const agents = keepAgents(
-        plan,
-        chosen.map((agent) => agent.key),
-      );
-      const project = await this.requireProject(request.projectId);
-      // Recorded before the team starts: a failed start reuses the task on the next click.
-      const taskId =
-        request.taskId ??
-        (
-          await this.deps.tasks.create(project.id, {
-            title: request.title,
-            objective: teamTaskObjective(plan, agents),
-          })
-        ).id;
-      const executed = { ...request, taskId, updatedAt: this.now() };
-      await this.deps.store.update(executed);
-      const team = await this.deps.teams.approve({
-        requestId: value.executionRequestId,
-        target: { projectId: project.id },
-        taskId,
-        stages: agents.map((agent) => {
-          const choice = chosen.find((item) => item.key === agent.key)!;
-          return {
-            role: agent.role,
-            provider: choice.provider,
-            ...(choice.profileId === null ? {} : { profileId: choice.profileId }),
-            brief: agentStageBrief(agent),
-          };
-        }),
+      const pending: PendingExecution = {
+        executionRequestId: value.executionRequestId,
+        agents: value.agents,
         advance: value.advance,
-        preflight: null,
-      });
-      const started: StoredTeamRequest = {
-        ...executed,
-        status: 'EXECUTED',
-        teamExecutionId: team.id,
-        updatedAt: this.now(),
       };
-      await this.deps.store.update(started);
-      this.deps.logger.info('Team request executed', {
-        teamRequestId: request.id,
-        teamExecutionId: team.id,
-        agents: agents.length,
-      });
-      return this.changed(started);
+      let current: StoredTeamRequest = { ...request, preparation: null };
+      if (value.worktree !== null) {
+        // A failed earlier start reuses its worktree (PLAN-067).
+        if (current.worktreeId === null) {
+          const worktree = await this.deps.worktrees.create({
+            projectId: request.projectId,
+            ...(value.worktree.baseBranch === undefined
+              ? {}
+              : { baseBranch: value.worktree.baseBranch }),
+            name: request.title,
+            teamRequestId: request.id,
+          });
+          current = { ...current, worktreeId: worktree.id };
+          await this.deps.store.update({ ...current, updatedAt: this.now() });
+        }
+        if (value.worktree.setupCommand !== null) {
+          const job = await this.deps.worktrees.setup(
+            request.projectId,
+            current.worktreeId!,
+            value.worktree.setupCommand,
+          );
+          const preparing: StoredTeamRequest = {
+            ...current,
+            preparation: { jobId: job.id, failure: null },
+            pendingExecution: pending,
+            updatedAt: this.now(),
+          };
+          await this.deps.store.update(preparing);
+          this.deps.logger.info('Team worktree preparing', {
+            teamRequestId: request.id,
+            jobId: job.id,
+          });
+          return this.changed(preparing);
+        }
+      } else if (current.worktreeId !== null) {
+        throw invalid('worktree', 'This request already has a worktree; run the team there.');
+      }
+      return this.startTeam(current, pending);
     });
+  }
+
+  /**
+   * The worktree's setup command ended (its COMMAND job). Success starts the team that was
+   * waiting; anything else is recorded, and running the team again retries.
+   */
+  setupFinished(
+    requestId: string,
+    jobId: string,
+    status: 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED',
+    errorSummary: string | null,
+  ): Promise<void> {
+    return this.exclusive(async () => {
+      const request = await this.deps.store.get(requestId);
+      if (request === null || request.preparation?.jobId !== jobId) return;
+      if (request.preparation.failure !== null || request.status !== 'PLANNED') return;
+      const pending = request.pendingExecution;
+      if (status !== 'COMPLETED' || pending === undefined || pending === null) {
+        const failure =
+          status === 'CANCELLED'
+            ? 'The worktree setup was cancelled. Run the team again to retry.'
+            : `The worktree setup did not finish${errorSummary ? `: ${errorSummary}` : '.'} Run the team again to retry.`;
+        const failed: StoredTeamRequest = {
+          ...request,
+          preparation: { jobId, failure },
+          updatedAt: this.now(),
+        };
+        await this.deps.store.update(failed);
+        this.changed(failed);
+        return;
+      }
+      try {
+        await this.startTeam({ ...request, preparation: null }, pending);
+      } catch (error) {
+        const failure = `The team could not start: ${
+          error instanceof AtlasError ? error.message : 'unexpected error'
+        }`;
+        this.deps.logger.warn('Team could not start after its worktree setup', {
+          teamRequestId: requestId,
+          error: describeError(error),
+        });
+        const failed: StoredTeamRequest = {
+          ...(await this.require(requestId)),
+          preparation: { jobId, failure },
+          updatedAt: this.now(),
+        };
+        await this.deps.store.update(failed);
+        this.changed(failed);
+      }
+    });
+  }
+
+  private async startTeam(
+    request: StoredTeamRequest,
+    pending: PendingExecution,
+  ): Promise<TeamRequest> {
+    const plan = request.plan!;
+    const order = plan.agents.map((agent) => agent.key);
+    const chosen = [...pending.agents].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    const agents = keepAgents(
+      plan,
+      chosen.map((agent) => agent.key),
+    );
+    const project = await this.requireProject(request.projectId);
+    // Recorded before the team starts: a failed start reuses the task on the next click.
+    const taskId =
+      request.taskId ??
+      (
+        await this.deps.tasks.create(project.id, {
+          title: request.title,
+          objective: teamTaskObjective(plan, agents),
+        })
+      ).id;
+    const executed: StoredTeamRequest = { ...request, taskId, updatedAt: this.now() };
+    await this.deps.store.update(executed);
+    const team = await this.deps.teams.approve({
+      requestId: pending.executionRequestId,
+      target: { projectId: project.id },
+      taskId,
+      stages: agents.map((agent) => {
+        const choice = chosen.find((item) => item.key === agent.key)!;
+        return {
+          role: agent.role,
+          provider: choice.provider,
+          ...(choice.profileId === null ? {} : { profileId: choice.profileId }),
+          brief: agentStageBrief(agent),
+        };
+      }),
+      advance: pending.advance,
+      ...(request.worktreeId === null ? {} : { worktreeId: request.worktreeId }),
+      preflight: null,
+    });
+    const started: StoredTeamRequest = {
+      ...executed,
+      status: 'EXECUTED',
+      teamExecutionId: team.id,
+      preparation: null,
+      pendingExecution: null,
+      updatedAt: this.now(),
+    };
+    await this.deps.store.update(started);
+    this.deps.logger.info('Team request executed', {
+      teamRequestId: request.id,
+      teamExecutionId: team.id,
+      agents: agents.length,
+      worktree: request.worktreeId !== null,
+    });
+    return this.changed(started);
   }
 
   // Background job (SDD-012) ---------------------------------------------------
@@ -531,11 +666,11 @@ export class TeamRequestService {
       request.teamExecutionId === null
         ? null
         : await this.deps.teams.status(request.teamExecutionId).catch(() => null);
-    return { ...request, teamStatus };
+    return { ...publicRequest(request), teamStatus };
   }
 
   private changed(request: StoredTeamRequest): TeamRequest {
-    const view: TeamRequest = { ...request, teamStatus: null };
+    const view: TeamRequest = { ...publicRequest(request), teamStatus: null };
     try {
       this.deps.onChanged?.(view);
     } catch (error) {
@@ -547,7 +682,12 @@ export class TeamRequestService {
   private async require(id: string): Promise<StoredTeamRequest> {
     const request = await this.deps.store.get(id);
     if (request === null) throw new AtlasError('TEAM_REQUEST_NOT_FOUND');
-    return request;
+    // Stored before 0.52.0: no worktree fields yet.
+    return {
+      ...request,
+      worktreeId: request.worktreeId ?? null,
+      preparation: request.preparation ?? null,
+    };
   }
 
   private async requireProject(projectId: string) {
@@ -570,4 +710,10 @@ export class TeamRequestService {
 
 function invalid(field: string, message: string): AtlasError {
   return new AtlasError('VALIDATION_FAILED', message, { issues: [{ field, message }] });
+}
+
+/** Requests stored before 0.52.0 have no worktree fields; the pending choice stays inside. */
+function publicRequest(request: StoredTeamRequest): Omit<TeamRequest, 'teamStatus'> {
+  const { pendingExecution: _pending, ...rest } = request;
+  return { ...rest, worktreeId: rest.worktreeId ?? null, preparation: rest.preparation ?? null };
 }

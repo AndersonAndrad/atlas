@@ -15,6 +15,14 @@ import {
   type TeamRequestOptions,
 } from './team-request.js';
 import {
+  ListWorktreesSchema,
+  MergeWorktreeSchema,
+  OpenWorktreeTerminalSchema,
+  RemoveWorktreeSchema,
+  type ProjectWorktreeView,
+  type RemovedWorktree,
+} from './worktree.js';
+import {
   CreateFindingTasksSchema,
   DecideFindingsSchema,
   StartAuditSchema,
@@ -549,6 +557,11 @@ export const ENGINE_METHOD_PARAMS = {
   'teamRequests.analyze': z.tuple([AnalyzeTeamRequestSchema]),
   'teamRequests.cancel': z.tuple([TeamRequestIdSchema]),
   'teamRequests.execute': z.tuple([ExecuteTeamRequestSchema]),
+  // Project worktrees of AI teams (PLAN-067); desktop only.
+  'worktrees.list': z.tuple([ListWorktreesSchema]),
+  'worktrees.merge': z.tuple([MergeWorktreeSchema]),
+  'worktrees.remove': z.tuple([RemoveWorktreeSchema]),
+  'worktrees.openTerminal': z.tuple([OpenWorktreeTerminalSchema]),
   'quickCommands.list': z.tuple([]),
   'quickCommands.create': z.tuple([QuickCommandInputSchema]),
   'quickCommands.update': z.tuple([QuickCommandIdSchema, QuickCommandInputSchema]),
@@ -926,6 +939,10 @@ export interface EngineMethodResults {
   'teamRequests.analyze': TeamRequest;
   'teamRequests.cancel': TeamRequest;
   'teamRequests.execute': TeamRequest;
+  'worktrees.list': ProjectWorktreeView[];
+  'worktrees.merge': { worktree: ProjectWorktreeView; operation: GitOperation };
+  'worktrees.remove': RemovedWorktree;
+  'worktrees.openTerminal': TerminalSession;
   'quickCommands.list': QuickCommand[];
   'quickCommands.create': QuickCommand;
   'quickCommands.update': QuickCommand;

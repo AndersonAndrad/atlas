@@ -317,6 +317,10 @@ export const GIT_OPERATION_KINDS = [
   'continue-cherry-pick',
   'skip-cherry-pick',
   'abort-cherry-pick',
+  // Worktrees of AI teams (PLAN-067).
+  'add-worktree',
+  'remove-worktree',
+  'delete-branch',
 ] as const;
 export type GitOperationKind = (typeof GIT_OPERATION_KINDS)[number];
 

@@ -15,6 +15,9 @@ import { TeamExecutionService } from '../src/team-executions.js';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const PROJECT = id(900);
 const TASK = id(800);
+/** A second open task of the project, for teams side by side (PLAN-067). */
+const OTHER_TASK = id(801);
+const WORKTREE = id(900);
 const TARGET = { projectId: PROJECT };
 
 class MemoryStore implements TeamExecutionStore {
@@ -63,7 +66,8 @@ function harness(options: Options = {}) {
   const notifications: CreateNotificationInput[] = [];
   const jobs: { input: unknown }[] = [];
   const groups: string[] = [];
-  const runOptions: { groupId?: string }[] = [];
+  const runOptions: { groupId?: string; directory?: string }[] = [];
+  const evidenceDirectories: string[] = [];
   const task: ContextTask = {
     id: TASK,
     projectId: PROJECT,
@@ -84,16 +88,19 @@ function harness(options: Options = {}) {
   } as unknown as ResolvedTarget;
   const context = {
     getTask: async (_target: ResolvedTarget, taskId: string) => {
-      if (taskId !== TASK) throw new AtlasError('SESSION_TASK_NOT_FOUND');
-      return task;
+      if (taskId !== TASK && taskId !== OTHER_TASK) throw new AtlasError('SESSION_TASK_NOT_FOUND');
+      return { ...task, id: taskId };
     },
     list: async () => [],
     listDecisions: async () => [],
-    sessionEvidence: async (_target: ResolvedTarget, sessionId: string) => ({
-      commits: [{ hash: `c-${sessionId}`, subject: 'work' }],
-      changedFiles: [`src/${sessionId}.ts`],
-      head: 'h',
-    }),
+    sessionEvidence: async (evidenceTarget: ResolvedTarget, sessionId: string) => (
+      evidenceDirectories.push(evidenceTarget.directory),
+      {
+        commits: [{ hash: `c-${sessionId}`, subject: 'work' }],
+        changedFiles: [`src/${sessionId}.ts`],
+        head: 'h',
+      }
+    ),
   } as unknown as SharedContextService;
   const run = (input: ExecuteTaskInput): TaskExecution => {
     const runId = id(100 + ++next);
@@ -161,6 +168,13 @@ function harness(options: Options = {}) {
       activeForTask: async () => (options.activeRun ? ({} as TaskExecution) : null),
     },
     wrapperStatus: async () => ({ claude: options.claude ?? 'wrapped', codex: 'wrapped' }),
+    worktrees: {
+      workingDirectory: async (worktreeId) => {
+        if (worktreeId !== WORKTREE) throw new AtlasError('VALIDATION_FAILED', 'Unknown worktree.');
+        return '/trees/app';
+      },
+      branch: async () => 'atlas/team/login-1',
+    },
     usage: async () => overview,
     preflight: {
       openProject: async () => ({ id: 'ws1' }) as never,
@@ -236,6 +250,7 @@ function harness(options: Options = {}) {
     jobs,
     groups,
     runOptions,
+    evidenceDirectories,
     latest,
     settle,
   };
@@ -354,6 +369,47 @@ describe('TeamExecutionService approval and execution (Milestones B and C)', () 
     ).rejects.toMatchObject({
       code: 'TEAM_EXECUTION_ACTIVE',
     });
+  });
+
+  it('runs members in the team worktree and reads their evidence there (PLAN-067)', async () => {
+    const { service, runOptions, settle, latest, evidenceDirectories } = harness();
+    const team = await approve(service, [{ role: 'executor', provider: 'claude' }], {
+      worktreeId: WORKTREE,
+    });
+    expect(team.worktree).toEqual({
+      id: WORKTREE,
+      path: '/trees/app',
+      branch: 'atlas/team/login-1',
+    });
+    expect(runOptions[0]).toMatchObject({ directory: '/trees/app' });
+    await settle('REVIEW_REQUIRED');
+    expect((await latest()).status).toBe('REVIEW_REQUIRED');
+    expect(evidenceDirectories.length).toBeGreaterThan(0);
+    expect(new Set(evidenceDirectories)).toEqual(new Set(['/trees/app']));
+    await expect(
+      approve(service, [{ role: 'executor', provider: 'claude' }], {
+        requestId: id(3),
+        worktreeId: id(999),
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+
+  it('lets teams work side by side only when they have worktrees (PLAN-067 Q4)', async () => {
+    const { service } = harness();
+    await approve(service, [{ role: 'executor', provider: 'claude' }]);
+    const second = {
+      requestId: id(2),
+      target: TARGET,
+      taskId: OTHER_TASK,
+      stages: [{ role: 'executor' as const, provider: 'claude' as const }],
+    };
+    await expect(service.approve(second)).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      message: expect.stringContaining('Run this team in a worktree'),
+    });
+    expect((await service.approve({ ...second, worktreeId: WORKTREE })).worktree?.id).toBe(
+      WORKTREE,
+    );
   });
 
   it('refuses uninstalled providers, unknown accounts and duplicate roles', async () => {

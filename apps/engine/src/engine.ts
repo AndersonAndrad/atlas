@@ -62,6 +62,7 @@ import {
   SqliteAuditRepository,
   SqliteTeamExecutionRepository,
   SqliteTeamRequestRepository,
+  SqliteProjectWorktreeRepository,
   SqliteTerminalGroupRepository,
   SqliteTerminalSessionRepository,
   getSchemaVersion,
@@ -169,6 +170,7 @@ import { RepositoryWatcher } from './git/repository-watcher.js';
 import { GIT_SHUTDOWN_TIMEOUT_MS } from './shutdown-timing.js';
 import { GitJobExecutor } from './jobs/git-executor.js';
 import { AuditJobExecutor } from './jobs/audit-executor.js';
+import { ProjectWorktreeService } from './worktrees.js';
 import { ProjectAuditService, type AuditProviderRunner } from '@atlas/audit';
 import { CliAuditRunner } from './adapters/audit-cli.js';
 import { GitAuditWorkspace } from './adapters/audit-workspace.js';
@@ -239,6 +241,8 @@ export interface Engine {
   readonly audits: ProjectAuditService;
   /** AI Team requests and their leaders (PLAN-066). */
   readonly teamRequests: TeamRequestService;
+  /** Git worktrees of AI teams (PLAN-067). */
+  readonly worktrees: ProjectWorktreeService;
   /** Where a project is in Analyze → Review → Tasks → Execute → Review (PLAN-056). */
   projectWorkflow(projectId: string): Promise<ProjectWorkflowSummary>;
   /** Docker through the Docker CLI (SDD-013 Milestone A); optional, never required. */
@@ -433,6 +437,20 @@ function extensionRegistry(
  * Composition root of the headless Engine. Every client (desktop, CLI, tests)
  * builds the same services through this function.
  */
+/** The install command a worktree needs, from the project's lockfile (PLAN-067 Q2). */
+async function suggestedSetupCommand(folder: string): Promise<string | null> {
+  const candidates: [string, string][] = [
+    ['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'],
+    ['package-lock.json', 'npm ci'],
+    ['yarn.lock', 'yarn install --frozen-lockfile'],
+    ['bun.lockb', 'bun install --frozen-lockfile'],
+  ];
+  for (const [file, command] of candidates) {
+    if (await stat(path.join(folder, file)).catch(() => null)) return command;
+  }
+  return null;
+}
+
 /** The read-only runner speaks of audits; the AI Team leader reuses it (PLAN-066). */
 function leaderText(text: string | null): string | null {
   return (
@@ -557,6 +575,9 @@ export function createEngine(options: EngineOptions = {}): Engine {
             }),
           workspaces: {
             resolveProjectDirectory: (projectId) => projects.resolveAvailableWorkspace(projectId),
+            // Only worktrees ATLAS registered for the project (PLAN-067).
+            resolveProjectWorktree: (projectId, directory) =>
+              worktrees.resolveDirectory(projectId, directory),
             resolveDirectory: (directory) => projects.resolveAvailableDirectory(directory),
             assertProjectExists: async (projectId) => {
               await projects.getDetails(projectId);
@@ -1050,6 +1071,8 @@ export function createEngine(options: EngineOptions = {}): Engine {
             gitJobs,
             new CommandJobExecutor({
               runner: processRunner,
+              worktreeDirectory: (worktreeId, projectId) =>
+                worktrees.workingDirectory(worktreeId, projectId),
               projects: {
                 find: async (projectId) => {
                   try {
@@ -1317,6 +1340,10 @@ export function createEngine(options: EngineOptions = {}): Engine {
       ...(terminals?.list() ?? []).map(async (session) =>
         add(await inspectAndWatch(session.currentCwd), { terminalId: session.id }),
       ),
+      // Worktrees of AI teams are repositories of their project (PLAN-067).
+      ...(await worktrees.activePaths()).map(async (worktree) =>
+        add(await inspectAndWatch(worktree.path), {}),
+      ),
     ]);
     knownRepositories = found;
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -1324,6 +1351,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
 
   /** Whether a known repository is still the repository of one of its sources. */
   const stillResolves = async (entry: GitRepositoryEntry): Promise<boolean> => {
+    if ((await worktrees.projectOfRoot(entry.repositoryRoot)) !== null) return true;
     const resolvesTo = async (directory: string) => {
       const status = await git.inspect(directory);
       return (
@@ -1352,6 +1380,10 @@ export function createEngine(options: EngineOptions = {}): Engine {
         found.push(project);
       }
     }
+    // A team worktree follows its project's commit settings (PLAN-067).
+    const owner = found.length === 0 ? await worktrees.projectOfRoot(repositoryRoot) : null;
+    const project = owner === null ? null : await projects.findById(owner);
+    if (project !== null) found.push(project);
     return found.sort((a, b) => a.name.localeCompare(b.name));
   };
 
@@ -1737,6 +1769,11 @@ export function createEngine(options: EngineOptions = {}): Engine {
       create: async (name) => (terminalGroups ? (await terminalGroups.create(name)).id : null),
       exists: async (groupId) => (terminalGroups ? terminalGroups.exists(groupId) : false),
     },
+    worktrees: {
+      workingDirectory: (worktreeId, projectId) =>
+        worktrees.workingDirectory(worktreeId, projectId),
+      branch: async (worktreeId) => (await worktrees.get(worktreeId))?.branch ?? null,
+    },
     publishNotification: (input) => notifications.publish(input).then(() => undefined),
     onChange: (execution) => terminals?.publish({ type: 'team-execution', execution }),
     generateId: randomUUID,
@@ -1749,6 +1786,50 @@ export function createEngine(options: EngineOptions = {}): Engine {
       .preflightFinished(job)
       .catch((error: unknown) =>
         logger.warn('Team Preflight result could not be saved', { error: describeError(error) }),
+      );
+  });
+
+  // Worktrees of AI teams (PLAN-067): only registered worktrees host project terminals,
+  // jobs and teams.
+  const worktrees: ProjectWorktreeService = new ProjectWorktreeService({
+    store: new SqliteProjectWorktreeRepository(db),
+    project: async (projectId) => {
+      const project = await projects.findById(projectId);
+      if (project === null) return null;
+      const details = await projects.getDetails(projectId);
+      return {
+        id: project.id,
+        name: project.name,
+        workspacePath: project.workspacePath,
+        available: details.availability.status === 'available',
+      };
+    },
+    git: gitWorkspace,
+    inspect: (directory) => git.inspect(directory),
+    terminals: () => terminals?.list() ?? [],
+    openTerminal: (input) => requireTerminals().create(input),
+    teamActive: async (worktreeId) =>
+      (await teamRepository.listActive()).some((team) => team.worktree?.id === worktreeId),
+    onChanged: (projectId) => terminals?.publish({ type: 'worktrees', projectId }),
+    clock,
+    generateId: randomUUID,
+    logger,
+  });
+  // The setup command of a team's worktree ended: the waiting team starts, or reports why.
+  jobs.subscribe((job) => {
+    if (job.payload.type !== 'COMMAND' || job.payload.worktreeId === undefined) return;
+    if (!isFinalJobStatus(job.status)) return;
+    const jobId = job.id;
+    const status = job.status as 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED';
+    void worktrees
+      .get(job.payload.worktreeId)
+      .then((worktree) =>
+        worktree?.teamRequestId
+          ? teamRequests.setupFinished(worktree.teamRequestId, jobId, status, job.errorSummary)
+          : undefined,
+      )
+      .catch((error: unknown) =>
+        logger.warn('Team worktree setup could not be followed', { error: describeError(error) }),
       );
   });
 
@@ -1819,6 +1900,23 @@ export function createEngine(options: EngineOptions = {}): Engine {
         await contextChanged(target);
         return { id: task.id };
       },
+    },
+    worktrees: {
+      create: (input) => worktrees.create(input),
+      setup: (projectId, worktreeId, command) =>
+        jobs.create({ type: 'COMMAND', projectId, command, worktreeId }, 'desktop'),
+    },
+    gitOptions: async (projectId) => {
+      const project = await projects.findById(projectId);
+      if (project === null) return null;
+      const status = await git.inspect(project.workspacePath);
+      if (status.state !== 'repository') return null;
+      const list = await gitWorkspace.branches(status.snapshot.repositoryRoot);
+      return {
+        currentBranch: list.current ?? null,
+        branches: list.local.map((branch) => branch.name),
+        suggestedSetupCommand: await suggestedSetupCommand(project.workspacePath),
+      };
     },
     teams: {
       approve: (input) => teamExecutions.approve(input),
@@ -1988,6 +2086,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     reviewTaskExecution: (target, id) => taskExecutions.review(target, id),
     teamExecutions,
     teamRequests,
+    worktrees,
     projectWorkflow: async (projectId) => {
       const target = await resolveContextTarget({ projectId });
       const [review, tasks, teams] = await Promise.all([

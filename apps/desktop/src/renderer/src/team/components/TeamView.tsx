@@ -1,6 +1,16 @@
-import type { TeamRequest, TeamRequestOptions } from '@atlas/contracts';
-import { Bot, ListChecks, Loader2, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import type { ProjectWorktreeView, TeamRequest, TeamRequestOptions } from '@atlas/contracts';
+import {
+  Bot,
+  FolderGit2,
+  ListChecks,
+  Loader2,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -18,8 +28,9 @@ import { onTerminalLifecycle } from '@/terminal/state/terminal-events';
 import { PROVIDER_LABELS, REQUEST_STATUS_LABELS, TEAM_STATUS_LABELS } from '../format';
 import { TeamPlanView } from './TeamPlanView';
 import { TeamRequestForm } from './TeamRequestForm';
+import { WorktreeCard } from './WorktreeCard';
 
-type Selection = { kind: 'new' } | { kind: 'request'; id: string } | null;
+type Selection = { kind: 'new' } | { kind: 'request'; id: string } | { kind: 'worktrees' } | null;
 
 function statusLabel(request: TeamRequest): string {
   if (request.status === 'EXECUTED' && request.teamStatus !== null) {
@@ -36,9 +47,12 @@ function statusLabel(request: TeamRequest): string {
 export function TeamView({
   projects,
   onOpenTask,
+  onOpenGit,
 }: {
   projects: ReturnType<typeof useProjects>;
   onOpenTask: (projectId: string, taskId: string) => void;
+  /** Reviews a worktree in the Git view (PLAN-067). */
+  onOpenGit: (repositoryRoot: string) => void;
 }) {
   const items = projects.items ?? [];
   const [projectId, setProjectId] = useState<string | null>(
@@ -47,18 +61,25 @@ export function TeamView({
   const activeProject = projectId ?? projects.selected?.project.id ?? items[0]?.project.id ?? null;
   const [requests, setRequests] = useState<TeamRequest[]>([]);
   const [options, setOptions] = useState<TeamRequestOptions | null>(null);
+  const [worktrees, setWorktrees] = useState<ProjectWorktreeView[]>([]);
   const [selection, setSelection] = useState<Selection>(null);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const worktreesRef = useRef<ProjectWorktreeView[]>([]);
+  useEffect(() => {
+    worktreesRef.current = worktrees;
+  }, [worktrees]);
 
   const load = useCallback(async (project: string) => {
     try {
-      const [list, next] = await Promise.all([
+      const [list, next, trees] = await Promise.all([
         unwrap(api().teamRequests.list(project)),
         unwrap(api().teamRequests.options(project)),
+        unwrap(api().worktrees.list(project)),
       ]);
       setRequests(list);
       setOptions(next);
+      setWorktrees(trees);
       setError(null);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -71,7 +92,11 @@ export function TeamView({
     const unsubscribe = onTerminalLifecycle((event) => {
       if (
         (event.type === 'team-request' && event.request.projectId === activeProject) ||
-        (event.type === 'team-execution' && event.execution.projectId === activeProject)
+        (event.type === 'team-execution' && event.execution.projectId === activeProject) ||
+        (event.type === 'worktrees' && event.projectId === activeProject) ||
+        // Commits and changes in a worktree change what it can merge.
+        (event.type === 'git' &&
+          worktreesRef.current.some((tree) => event.repositoryRoot === tree.path))
       ) {
         void load(activeProject);
       }
@@ -154,6 +179,22 @@ export function TeamView({
             className="max-h-56 shrink-0 overflow-y-auto border-b lg:max-h-none lg:w-72 lg:border-r lg:border-b-0"
             aria-label="Team requests"
           >
+            <div className="border-b p-2">
+              <button
+                type="button"
+                className={cn(
+                  'hover:bg-accent flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm outline-none focus-visible:ring-2',
+                  selection?.kind === 'worktrees' && 'bg-accent',
+                )}
+                aria-current={selection?.kind === 'worktrees' ? 'true' : undefined}
+                onClick={() => setSelection({ kind: 'worktrees' })}
+                data-testid="team-worktrees"
+              >
+                <FolderGit2 className="size-4" aria-hidden="true" />
+                <span className="flex-1">Worktrees</span>
+                <span className="text-muted-foreground text-xs">{worktrees.length}</span>
+              </button>
+            </div>
             {requests.length === 0 ? (
               <p className="text-muted-foreground p-4 text-xs">
                 No requests yet. Create one, save it for later or let a leader plan it now.
@@ -214,6 +255,29 @@ export function TeamView({
                     agents it takes. You choose the AI instance of each one.
                   </p>
                 </div>
+              )}
+              {selection?.kind === 'worktrees' && (
+                <section className="flex flex-col gap-3" aria-labelledby="team-worktrees-title">
+                  <h2 id="team-worktrees-title" className="text-base font-semibold">
+                    Worktrees
+                  </h2>
+                  <p className="text-muted-foreground text-xs">
+                    Each team that runs isolated works in its own worktree, so teams change the
+                    project at the same time. Review and commit there, then merge.
+                  </p>
+                  {worktrees.length === 0 ? (
+                    <p className="text-muted-foreground text-sm">No worktrees yet.</p>
+                  ) : (
+                    worktrees.map((tree) => (
+                      <WorktreeCard
+                        key={tree.id}
+                        worktree={tree}
+                        onOpenGit={onOpenGit}
+                        onChanged={() => void load(activeProject)}
+                      />
+                    ))
+                  )}
+                </section>
               )}
               {selection?.kind === 'new' && (
                 <TeamRequestForm
@@ -282,6 +346,17 @@ export function TeamView({
                           onChanged={replace}
                         />
                       )}
+                      {selected.worktreeId !== null &&
+                        worktrees
+                          .filter((tree) => tree.id === selected.worktreeId)
+                          .map((tree) => (
+                            <WorktreeCard
+                              key={tree.id}
+                              worktree={tree}
+                              onOpenGit={onOpenGit}
+                              onChanged={() => void load(activeProject)}
+                            />
+                          ))}
                       {selected.status === 'EXECUTED' && (
                         <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
                           <span className="flex-1">

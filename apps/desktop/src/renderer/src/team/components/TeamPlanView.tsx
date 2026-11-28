@@ -11,6 +11,7 @@ import { api, errorMessage, unwrap } from '@/api';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -44,6 +45,14 @@ export function TeamPlanView({
   );
   const [kept, setKept] = useState<Set<string>>(() => new Set(plan.agents.map((a) => a.key)));
   const [advance, setAdvance] = useState<TeamAdvanceMode>('automatic');
+  // Worktrees (PLAN-067): isolated by default in Git projects (Q3); a request that already
+  // has one keeps it.
+  const git = options?.git ?? null;
+  const hasWorktree = request.worktreeId !== null;
+  const [isolated, setIsolated] = useState(git !== null || hasWorktree);
+  const [baseBranch, setBaseBranch] = useState(git?.currentBranch ?? git?.branches[0] ?? '');
+  const [setupCommand, setSetupCommand] = useState(git?.suggestedSetupCommand ?? '');
+  const preparing = request.preparation !== null && request.preparation.failure === null;
   const [answers, setAnswers] = useState(request.answers ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +81,12 @@ export function TeamPlanView({
           agents: plan.agents
             .filter((agent) => kept.has(agent.key))
             .map((agent) => ({ key: agent.key, ...parseInstance(instances[agent.key]!) })),
+          worktree: isolated
+            ? {
+                ...(hasWorktree || baseBranch === '' ? {} : { baseBranch }),
+                setupCommand: setupCommand.trim() === '' ? null : setupCommand.trim(),
+              }
+            : null,
         }),
       ),
     );
@@ -239,6 +254,81 @@ export function TeamPlanView({
         </section>
       )}
 
+      <section
+        className="flex flex-col gap-2 rounded-lg border p-3"
+        aria-labelledby="team-plan-worktree"
+        data-testid="team-plan-worktree"
+      >
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="team-plan-isolated"
+            checked={isolated}
+            disabled={busy || git === null || hasWorktree}
+            onCheckedChange={(checked) => setIsolated(checked === true)}
+          />
+          <Label id="team-plan-worktree" htmlFor="team-plan-isolated" className="font-medium">
+            Work in an isolated worktree
+          </Label>
+        </div>
+        {git === null ? (
+          <p className="text-muted-foreground text-xs">
+            The project is not a Git repository: the team works in the project folder.
+          </p>
+        ) : hasWorktree ? (
+          <p className="text-muted-foreground text-xs">
+            This request already has a worktree; the team works there.
+          </p>
+        ) : isolated ? (
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Select value={baseBranch} onValueChange={setBaseBranch} disabled={busy}>
+              <SelectTrigger className="h-8 w-full sm:w-56" aria-label="Base branch">
+                <SelectValue placeholder="Base branch" />
+              </SelectTrigger>
+              <SelectContent>
+                {git.branches.map((branch) => (
+                  <SelectItem key={branch} value={branch}>
+                    From {branch}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Input
+              className="h-8 font-mono text-xs"
+              value={setupCommand}
+              onChange={(event) => setSetupCommand(event.target.value)}
+              maxLength={1000}
+              placeholder="Setup command (optional), e.g. pnpm install"
+              aria-label="Setup command run in the worktree before the agents"
+              disabled={busy}
+            />
+          </div>
+        ) : (
+          <p className="text-muted-foreground text-xs">
+            The team works in the project folder; another team cannot work there at the same time.
+          </p>
+        )}
+        {isolated && git !== null && (
+          <p className="text-muted-foreground text-xs">
+            A new branch and folder next to the project. Files Git does not track (such as .env) are
+            not copied: add them in the setup command if the agents need them. Review and commit in
+            the worktree, then merge it in the Worktrees tab.
+          </p>
+        )}
+      </section>
+
+      {request.preparation !== null && (
+        <Alert
+          variant={request.preparation.failure === null ? 'default' : 'destructive'}
+          role="status"
+          data-testid="team-plan-preparation"
+        >
+          <AlertDescription>
+            {request.preparation.failure ??
+              'Preparing the worktree: the setup command runs in Operations. The team starts when it finishes.'}
+          </AlertDescription>
+        </Alert>
+      )}
+
       {error && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{error}</AlertDescription>
@@ -263,13 +353,20 @@ export function TeamPlanView({
           <RefreshCw />
           Plan again
         </Button>
-        <Button disabled={busy} onClick={() => void run()} data-testid="team-plan-run">
+        <Button
+          disabled={
+            busy || preparing || (isolated && !hasWorktree && git !== null && baseBranch === '')
+          }
+          onClick={() => void run()}
+          data-testid="team-plan-run"
+        >
           <Play />
           Run team
         </Button>
       </div>
       <p className="text-muted-foreground text-right text-xs">
-        Agents work one after another, each in its own terminal of this project.
+        Agents work one after another, each in its own terminal
+        {isolated && git !== null ? ' in the worktree' : ' of this project'}.
       </p>
     </div>
   );

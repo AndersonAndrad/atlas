@@ -59,7 +59,10 @@ const truncate = (value: string, max: number) =>
 
 /** The parts of the Task Execution Hub a team uses (SDD-025 Task 02). */
 export interface TeamTaskRuns {
-  execute(input: ExecuteTaskInput, options: { groupId?: string }): Promise<TaskExecution>;
+  execute(
+    input: ExecuteTaskInput,
+    options: { groupId?: string; directory?: string },
+  ): Promise<TaskExecution>;
   cancel(target: ContextTarget, id: string): Promise<TaskExecution>;
   review(target: ContextTarget, id: string): Promise<TaskExecution>;
   activeForTask(taskId: string): Promise<TaskExecution | null>;
@@ -88,6 +91,12 @@ export interface TeamExecutionServiceDependencies {
     /** Null when no group can be created (e.g. the limit was reached). */
     create(name: string): Promise<string | null>;
     exists(id: string): Promise<boolean>;
+  };
+  /** Registered worktrees of the project (PLAN-067). */
+  worktrees: {
+    /** The folder the team works in; throws unless the worktree is active and listed. */
+    workingDirectory(worktreeId: string, projectId: string): Promise<string>;
+    branch(worktreeId: string): Promise<string | null>;
   };
   publishNotification: (input: CreateNotificationInput) => Promise<void>;
   onChange: (execution: TeamExecution) => void;
@@ -176,9 +185,38 @@ export class TeamExecutionService {
       if (task.status !== 'open') {
         throw invalid('taskId', 'Only open tasks can be executed. Reopen the task first.');
       }
-      const active = (await this.deps.store.listActive()).some((item) => item.taskId === task.id);
+      const activeTeams = await this.deps.store.listActive();
+      const active = activeTeams.some((item) => item.taskId === task.id);
       if (active || (await this.deps.runs.activeForTask(task.id)) !== null) {
         throw new AtlasError('TEAM_EXECUTION_ACTIVE');
+      }
+      // Teams work side by side only in worktrees (PLAN-067 Q4): two teams in the same
+      // project folder would change the same files.
+      let worktree: TeamExecution['worktree'] = null;
+      if (request.worktreeId !== undefined) {
+        if (target.owner.projectId === null) {
+          throw invalid('worktreeId', 'Worktrees belong to registered projects.');
+        }
+        worktree = {
+          id: request.worktreeId,
+          path: await this.deps.worktrees.workingDirectory(
+            request.worktreeId,
+            target.owner.projectId,
+          ),
+          branch: (await this.deps.worktrees.branch(request.worktreeId)) ?? '',
+        };
+      } else if (
+        activeTeams.some(
+          (item) =>
+            (item.worktree ?? null) === null &&
+            item.projectId === target.owner.projectId &&
+            item.workspacePath === target.owner.workspacePath,
+        )
+      ) {
+        throw invalid(
+          'worktreeId',
+          'Another team works in the project folder. Run this team in a worktree, or wait for it to finish.',
+        );
       }
       const wrappers = await this.deps.wrapperStatus(target);
       const profiles = (await this.deps.usage()).profiles.map((report) => report.profile);
@@ -232,6 +270,7 @@ export class TeamExecutionService {
         pauseDetail: null,
         advance: request.advance,
         terminalGroupId,
+        worktree,
         stages,
         currentStage: 0,
         complexity: assessment.complexity,
@@ -450,7 +489,7 @@ export class TeamExecutionService {
 
   /** Starts a member in a new terminal through the Task Execution Hub (FR-007, FR-008). */
   private async launch(execution: TeamExecution, index: number): Promise<TeamExecution> {
-    const target = await this.deps.resolveContextTarget(targetOf(execution));
+    const target = await this.workTarget(execution);
     const task = await this.deps.context.getTask(target, execution.taskId);
     const stage = execution.stages[index]!;
     // The user may have removed the group: the member then opens like any terminal.
@@ -476,7 +515,10 @@ export class TeamExecutionService {
           }),
           agentRole: TEAM_ROLE_CONTEXT[stage.role],
         },
-        groupId === undefined ? {} : { groupId },
+        {
+          ...(groupId === undefined ? {} : { groupId }),
+          ...(execution.worktree ? { directory: execution.worktree.path } : {}),
+        },
       );
       this.stageRuns.add(run.id);
       const started = this.withStage(
@@ -677,7 +719,7 @@ export class TeamExecutionService {
   ): Promise<Pick<TeamStage, 'changedFiles' | 'commits'>> {
     if (sessionId === null) return { changedFiles: [], commits: [] };
     try {
-      const target = await this.deps.resolveContextTarget(targetOf(execution));
+      const target = await this.workTarget(execution);
       const evidence = await this.deps.context.sessionEvidence(target, sessionId);
       return {
         changedFiles: evidence.changedFiles.slice(0, TEAM_SUMMARY_FILES_MAX),
@@ -714,6 +756,12 @@ export class TeamExecutionService {
   }
 
   /** The profiles with their latest subscription use; never converted to money. */
+  /** The team's context target, in its worktree when it has one (PLAN-067). */
+  private async workTarget(execution: TeamExecution): Promise<ResolvedTarget> {
+    const target = await this.deps.resolveContextTarget(targetOf(execution));
+    return execution.worktree ? { ...target, directory: execution.worktree.path } : target;
+  }
+
   /** Visible account profiles with their latest known subscription use (AI Team). */
   profileOptions(): Promise<TeamProfileOption[]> {
     return this.profiles();

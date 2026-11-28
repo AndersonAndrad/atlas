@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AI_PROVIDERS, type AiProvider } from './context.js';
+import { GitRefNameSchema } from './git.js';
 import { ProjectIdSchema } from './project.js';
 import {
   TEAM_ADVANCE_MODES,
@@ -7,6 +8,7 @@ import {
   type TeamExecutionStatus,
   type TeamRole,
 } from './team.js';
+import { WorktreeSetupCommandSchema } from './worktree.js';
 
 // ---------------------------------------------------------------------------
 // AI Team (SDD-005 Milestone B, part 1; PLAN-066 revision 2). The user describes what is
@@ -94,6 +96,17 @@ export interface TeamRequest {
   teamExecutionId: string | null;
   /** Status of that team execution when the request was read; null before it exists. */
   teamStatus: TeamExecutionStatus | null;
+  /** The worktree the team works in (PLAN-067); null in the project folder. */
+  worktreeId: string | null;
+  /**
+   * Set while a worktree is prepared before the team starts (its setup command runs as a
+   * job), or when that preparation failed; null otherwise.
+   */
+  preparation: {
+    jobId: string | null;
+    /** Why the preparation failed; safe to show. Run the team again to retry. */
+    failure: string | null;
+  } | null;
   createdAt: string;
   updatedAt: string;
   analyzedAt: string | null;
@@ -112,6 +125,13 @@ export interface TeamRequestOptions {
   }[];
   /** The leader chosen last in this project (PLAN-066 Q2); null before the first request. */
   lastLeader: TeamRequestLeader | null;
+  /** What a worktree can start from (PLAN-067); null when the project is not a Git repository. */
+  git: {
+    currentBranch: string | null;
+    branches: string[];
+    /** From the lockfile, e.g. "pnpm install --frozen-lockfile"; null when none is known. */
+    suggestedSetupCommand: string | null;
+  } | null;
 }
 
 const Title = z
@@ -184,5 +204,17 @@ export const ExecuteTeamRequestSchema = z.strictObject({
       'Each agent can appear once.',
     ),
   advance: z.enum(TEAM_ADVANCE_MODES).default('automatic'),
+  /**
+   * Run the team in a new worktree (PLAN-067 Q3: the default in Git projects); null runs it
+   * in the project folder.
+   */
+  worktree: z
+    .strictObject({
+      baseBranch: GitRefNameSchema.optional(),
+      /** Runs in the worktree, as a job, before the first agent starts. */
+      setupCommand: WorktreeSetupCommandSchema.nullable(),
+    })
+    .nullable()
+    .default(null),
 });
 export type ExecuteTeamRequestInput = z.input<typeof ExecuteTeamRequestSchema>;

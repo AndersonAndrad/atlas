@@ -98,6 +98,7 @@ export const TerminalGroupIdSchema = z.uuid({ message: 'Invalid group identifier
 export const CreateTerminalInputSchema = z
   .strictObject({
     projectId: ProjectIdSchema.optional(),
+    /** A directory; with `projectId`, a registered worktree of that project (PLAN-067). */
     cwd: WorkspacePathSchema.optional(),
     shellId: ShellIdSchema.optional(),
     title: TerminalTitleSchema.optional(),
@@ -110,10 +111,8 @@ export const CreateTerminalInputSchema = z
      */
     fromSessionId: TerminalIdSchema.optional(),
   })
-  .refine((input) => input.projectId === undefined || input.cwd === undefined, {
-    message: 'A terminal starts in a project or in a directory, not both.',
-    path: ['cwd'],
-  })
+  // With a project, `cwd` may only name one of its registered worktrees (PLAN-067); the
+  // Engine refuses any other folder.
   .refine(
     (input) =>
       input.fromSessionId === undefined ||
@@ -283,6 +282,8 @@ export type TerminalEvent =
   | { type: 'team-execution'; execution: TeamExecution }
   /** An AI Team request was created or changed (PLAN-066); carries the new state. */
   | { type: 'team-request'; request: TeamRequest }
+  /** Worktrees of a project were created, merged or removed (PLAN-067); clients reload. */
+  | { type: 'worktrees'; projectId: string }
   /**
    * Open pull requests were read again, by hand or automatically (SDD-024 Task 04
    * Milestone C); clients reload the last result.

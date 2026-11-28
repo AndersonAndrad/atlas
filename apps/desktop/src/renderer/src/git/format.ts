@@ -56,6 +56,9 @@ export const OPERATION_LABELS: Record<GitOperationKind, string> = {
   'continue-cherry-pick': 'Continue cherry-pick',
   'skip-cherry-pick': 'Skip commit',
   'abort-cherry-pick': 'Abort cherry-pick',
+  'add-worktree': 'Create worktree',
+  'remove-worktree': 'Remove worktree',
+  'delete-branch': 'Delete branch',
 };
 
 export function fileName(path: string): string {

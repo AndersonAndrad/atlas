@@ -172,7 +172,10 @@ export class TaskExecutionService {
    * `groupId` (Engine callers only, e.g. an ATLAS team) puts a new terminal in a terminal
    * group; it is not part of the request a client sends.
    */
-  execute(raw: ExecuteTaskInput, options: { groupId?: string } = {}): Promise<TaskExecution> {
+  execute(
+    raw: ExecuteTaskInput,
+    options: { groupId?: string; directory?: string } = {},
+  ): Promise<TaskExecution> {
     const result = this.starting.then(() => this.start(raw, options));
     this.starting = result.catch(() => undefined);
     return result;
@@ -266,10 +269,14 @@ export class TaskExecutionService {
 
   private async start(
     raw: ExecuteTaskInput,
-    options: { groupId?: string },
+    options: { groupId?: string; directory?: string },
   ): Promise<TaskExecution> {
     const request = parseInput(ExecuteTaskSchema, raw);
-    const target = await this.deps.resolveContextTarget(request.target);
+    const resolved = await this.deps.resolveContextTarget(request.target);
+    // A team member in a worktree (PLAN-067): its terminal, session and Git evidence use
+    // the worktree; the shared context stays the project's.
+    const target =
+      options.directory === undefined ? resolved : { ...resolved, directory: options.directory };
     const task = await this.deps.context.getTask(target, request.taskId);
 
     // A repeated confirmation (double click, retry after a lost answer) never runs twice.
@@ -315,7 +322,10 @@ export class TaskExecutionService {
     } else {
       terminal = await terminals.create({
         ...(target.owner.projectId !== null
-          ? { projectId: target.owner.projectId }
+          ? {
+              projectId: target.owner.projectId,
+              ...(options.directory === undefined ? {} : { cwd: options.directory }),
+            }
           : { cwd: target.directory }),
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
         title: truncate(

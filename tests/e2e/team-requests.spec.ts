@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from './fixtures';
@@ -116,4 +117,64 @@ test('plans a request with a read-only leader and starts the chosen agents', asy
   await expect(view.getByRole('button', { name: 'Open task' })).toBeVisible();
   await view.getByRole('button', { name: 'Open task' }).click();
   await expect(page.getByText('Notification preferences').first()).toBeVisible();
+});
+
+test('runs a team in its own worktree, then merges and removes it (PLAN-067)', async ({
+  atlas,
+}) => {
+  const dir = atlas.workspace('shop');
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Ana', '-c', 'user.email=ana@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+    }).trim();
+  git(dir, 'init', '-q', '-b', 'main');
+  mkdirSync(path.join(dir, 'src'));
+  writeFileSync(path.join(dir, 'src', 'prefs.ts'), 'export {};\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-qm', 'chore: base');
+  atlas.cli('project', 'add', dir);
+  fakeClaude(atlas.binDir, atlas.root);
+  const { page } = await atlas.launch();
+
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('button', { name: 'AI Team' })
+    .click();
+  const view = page.getByTestId('team-view');
+  await view.getByTestId('team-new-request').click();
+  const form = view.getByTestId('team-request-form');
+  await form.getByLabel('Title').fill('Preferences');
+  await form.getByLabel('What do you need?').fill('Store a preference.');
+  await form.getByTestId('team-request-analyze').click();
+  const plan = view.getByTestId('team-plan');
+  await expect(plan).toContainText('The leader recommends 2 agents', { timeout: 20_000 });
+
+  // Isolated by default in a Git project, from the current branch.
+  const isolation = plan.getByTestId('team-plan-worktree');
+  await expect(
+    isolation.getByRole('checkbox', { name: 'Work in an isolated worktree' }),
+  ).toBeChecked();
+  await plan.getByTestId('team-plan-run').click();
+  await expect(view.getByTestId('team-request-status')).not.toHaveText('Plan ready', {
+    timeout: 20_000,
+  });
+  const card = view.getByTestId('worktree-card');
+  await expect(card).toContainText('atlas/team/preferences-');
+  const treePath = (await card.locator('p').first().textContent())!.trim();
+  expect(treePath).toContain(path.join(path.dirname(dir), 'shop.worktrees'));
+  expect(existsSync(path.join(treePath, 'src', 'prefs.ts'))).toBe(true);
+
+  // Work committed in the worktree is merged into main from its card.
+  writeFileSync(path.join(treePath, 'src', 'prefs.ts'), 'export const prefs = true;\n');
+  git(treePath, 'commit', '-qam', 'feat: store prefs');
+  await view.getByTestId('team-worktrees').click();
+  const listed = view.getByTestId('worktree-card').first();
+  await expect(listed.getByTestId('worktree-state')).toContainText('1 commit to merge', {
+    timeout: 20_000,
+  });
+  await expect(listed.getByTestId('worktree-merge')).toBeEnabled({ timeout: 20_000 });
+  await listed.getByTestId('worktree-merge').click();
+  await expect(listed).toContainText('Merged', { timeout: 20_000 });
+  expect(readFileSync(path.join(dir, 'src', 'prefs.ts'), 'utf8')).toContain('prefs = true');
 });

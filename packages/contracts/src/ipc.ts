@@ -101,6 +101,7 @@ import type {
   TeamRequestOptions,
   UpdateTeamRequestInput,
 } from './team-request.js';
+import type { ProjectWorktreeView, RemovedWorktree, RemoveWorktreeInput } from './worktree.js';
 import type {
   CheckNoteLinksInput,
   CreateNoteInput,
@@ -652,6 +653,10 @@ export const IPC_CHANNELS = {
   teamRequestsAnalyze: 'atlas:team-requests:analyze',
   teamRequestsCancel: 'atlas:team-requests:cancel',
   teamRequestsExecute: 'atlas:team-requests:execute',
+  worktreesList: 'atlas:worktrees:list',
+  worktreesMerge: 'atlas:worktrees:merge',
+  worktreesRemove: 'atlas:worktrees:remove',
+  worktreesOpenTerminal: 'atlas:worktrees:open-terminal',
   quickCommandsList: 'atlas:quick-commands:list',
   quickCommandsCreate: 'atlas:quick-commands:create',
   quickCommandsUpdate: 'atlas:quick-commands:update',
@@ -1359,6 +1364,18 @@ export interface AtlasApi {
     analyze(input: AnalyzeTeamRequestInput): Promise<IpcResult<TeamRequest>>;
     cancel(id: string): Promise<IpcResult<TeamRequest>>;
     execute(input: ExecuteTeamRequestInput): Promise<IpcResult<TeamRequest>>;
+  };
+  /**
+   * Git worktrees of AI teams (PLAN-067). Changes arrive as `worktrees` events. Removing one
+   * with uncommitted changes needs `discardChanges` after the user saw the files.
+   */
+  worktrees: {
+    list(projectId: string): Promise<IpcResult<ProjectWorktreeView[]>>;
+    merge(
+      worktreeId: string,
+    ): Promise<IpcResult<{ worktree: ProjectWorktreeView; operation: GitOperation }>>;
+    remove(input: RemoveWorktreeInput): Promise<IpcResult<RemovedWorktree>>;
+    openTerminal(worktreeId: string): Promise<IpcResult<TerminalSession>>;
   };
   app: {
     info(): Promise<IpcResult<AppInfo>>;

@@ -22,3 +22,4 @@ export * from './sqlite-team-execution-repository.js';
 export * from './sqlite-hosting-repository.js';
 export * from './sqlite-quick-command-repository.js';
 export * from './sqlite-team-request-repository.js';
+export * from './sqlite-project-worktree-repository.js';

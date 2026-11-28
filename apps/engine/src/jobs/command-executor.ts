@@ -46,6 +46,11 @@ export interface CommandJobExecutorOptions {
   /** Preflight's shell executor: the same process handling as a check (FR-1203). */
   runner: PreflightExecutor;
   projects: CommandJobProjectLookup;
+  /**
+   * The folder of a registered worktree of the project (PLAN-067); throws unless it is
+   * active and Git still lists it.
+   */
+  worktreeDirectory?: (worktreeId: string, projectId: string) => Promise<string>;
   /** Output of finished attempts: `<jobId>/<attempt>.json`. */
   logs: PreflightLogStore;
   /** Removes credentials from a line of output. */
@@ -100,19 +105,31 @@ export class CommandJobExecutor implements JobExecutor {
         issues: dangers.map((message) => ({ field: 'confirmDangerous', message })),
       });
     }
+    const worktreeDirectory =
+      request.worktreeId === undefined
+        ? null
+        : await this.worktreeDirectory(request.worktreeId, project.id);
     return {
       // The title reaches lists and notifications: never a token typed in the command.
       title: this.options.redact(firstLine(request.command)),
       description: null,
       projectId: project.id,
-      workspacePath: project.workspacePath,
+      workspacePath: worktreeDirectory ?? project.workspacePath,
       payload: {
         type: 'COMMAND',
         command: request.command,
         timeoutMinutes: request.timeoutMinutes,
         confirmedDangerous: dangers.length > 0,
+        ...(request.worktreeId === undefined ? {} : { worktreeId: request.worktreeId }),
       },
     };
+  }
+
+  private worktreeDirectory(worktreeId: string, projectId: string): Promise<string> {
+    if (this.options.worktreeDirectory === undefined) {
+      throw new AtlasError('VALIDATION_FAILED', 'Worktrees are not available here.');
+    }
+    return this.options.worktreeDirectory(worktreeId, projectId);
   }
 
   async execute(context: JobExecutionContext): Promise<JobExecutionResult> {
@@ -120,8 +137,22 @@ export class CommandJobExecutor implements JobExecutor {
     if (job.payload.type !== 'COMMAND') throw new AtlasError('VALIDATION_FAILED');
     // Only inside a project that is still registered at the same folder.
     const project = job.projectId === null ? null : await this.options.projects.find(job.projectId);
-    if (project === null || project.workspacePath !== job.workspacePath) {
-      return { status: 'FAILED', errorSummary: 'The project is no longer registered in ATLAS.' };
+    const { worktreeId } = job.payload;
+    // In a worktree, it must still be the registered worktree it was queued for.
+    const cwd =
+      project === null
+        ? null
+        : worktreeId === undefined
+          ? project.workspacePath
+          : await this.worktreeDirectory(worktreeId, project.id).catch(() => null);
+    if (project === null || cwd === null || cwd !== job.workspacePath) {
+      return {
+        status: 'FAILED',
+        errorSummary:
+          worktreeId === undefined
+            ? 'The project is no longer registered in ATLAS.'
+            : 'The worktree is no longer available.',
+      };
     }
     if (!project.available) {
       return { status: 'FAILED', errorSummary: 'The project folder is not available.' };
@@ -133,7 +164,7 @@ export class CommandJobExecutor implements JobExecutor {
     try {
       const outcome = await this.options.runner.run({
         invocation: { kind: 'shell', command: job.payload.command },
-        cwd: project.workspacePath,
+        cwd,
         env: {},
         timeoutMs: job.payload.timeoutMinutes * 60_000,
         signal: context.signal,

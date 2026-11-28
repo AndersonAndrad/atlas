@@ -217,6 +217,8 @@ function harness(
   const approvals: ApproveTeamPlanInput[] = [];
   const createdTasks: { title: string; objective: string }[] = [];
   const cancelled: string[] = [];
+  const worktreesCreated: { projectId: string; baseBranch?: string; name: string }[] = [];
+  const setups: { worktreeId: string; command: string }[] = [];
   let id = 0;
   let jobs = 0;
   let outcome: TeamLeaderRunOutcome = options.outcome ?? { kind: 'completed', answer: answer() };
@@ -280,6 +282,24 @@ function harness(
         limited: false,
       },
     ],
+    worktrees: {
+      create: async (input) => {
+        worktreesCreated.push(input);
+        return {
+          id: '00000000-0000-4000-8000-0000000000aa',
+          teamRequestId: input.teamRequestId,
+        } as never;
+      },
+      setup: async (_projectId, worktreeId, command) => {
+        setups.push({ worktreeId, command });
+        return { id: `setup-${setups.length}` };
+      },
+    },
+    gitOptions: async () => ({
+      currentBranch: 'main',
+      branches: ['main', 'develop'],
+      suggestedSetupCommand: 'pnpm install --frozen-lockfile',
+    }),
     tasks: {
       create: async (_projectId, input) => {
         createdTasks.push(input);
@@ -305,6 +325,8 @@ function harness(
     approvals,
     createdTasks,
     cancelled,
+    worktreesCreated,
+    setups,
     hooks,
     setOutcome: (next: TeamLeaderRunOutcome) => {
       outcome = next;
@@ -549,5 +571,112 @@ describe('TeamRequestService (PLAN-066)', () => {
     });
     await service.remove(request.id);
     expect(await service.list({ projectId: PROJECT })).toEqual([]);
+  });
+});
+
+describe('TeamRequestService worktrees (PLAN-067)', () => {
+  const planned = async (h: ReturnType<typeof harness>) => {
+    const request = await h.service.create({
+      projectId: PROJECT,
+      title: 'Prefs',
+      context: 'Do it',
+      leader,
+      analyze: true,
+    });
+    await h.service.run(request.id, {
+      signal: new AbortController().signal,
+      log: () => undefined,
+      output: () => undefined,
+      progress: () => undefined,
+    });
+    return request;
+  };
+  const agents = [{ key: 'agent-1', provider: 'claude' as const, profileId: null }];
+
+  it('offers the branches and the setup command of the project', async () => {
+    const h = harness();
+    expect((await h.service.options(PROJECT)).git).toEqual({
+      currentBranch: 'main',
+      branches: ['main', 'develop'],
+      suggestedSetupCommand: 'pnpm install --frozen-lockfile',
+    });
+  });
+
+  it('starts the team at once in a new worktree without a setup command', async () => {
+    const h = harness();
+    const request = await planned(h);
+    const executed = await h.service.execute({
+      id: request.id,
+      executionRequestId: '00000000-0000-4000-8000-0000000000e1',
+      agents,
+      worktree: { baseBranch: 'develop', setupCommand: null },
+    });
+    expect(h.worktreesCreated).toEqual([
+      { projectId: PROJECT, baseBranch: 'develop', name: 'Prefs', teamRequestId: request.id },
+    ]);
+    expect(executed).toMatchObject({
+      status: 'EXECUTED',
+      worktreeId: '00000000-0000-4000-8000-0000000000aa',
+    });
+    expect(h.approvals[0]!.worktreeId).toBe('00000000-0000-4000-8000-0000000000aa');
+  });
+
+  it('waits for the setup job, then starts; a failed setup is reported and retried in the same worktree', async () => {
+    const h = harness();
+    const request = await planned(h);
+    const input = {
+      id: request.id,
+      executionRequestId: '00000000-0000-4000-8000-0000000000e2',
+      agents,
+      worktree: { setupCommand: 'pnpm install --frozen-lockfile' },
+    };
+    const preparing = await h.service.execute(input);
+    expect(preparing).toMatchObject({
+      status: 'PLANNED',
+      preparation: { jobId: 'setup-1', failure: null },
+    });
+    expect(h.approvals).toHaveLength(0);
+    await expect(h.service.execute(input)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+
+    await h.service.setupFinished(request.id, 'setup-1', 'FAILED', 'The command exited with 1.');
+    let [current] = await h.service.list({ projectId: PROJECT });
+    expect(current!.preparation!.failure).toContain('The command exited with 1.');
+    // An unrelated job does not touch the request.
+    await h.service.setupFinished(request.id, 'other', 'COMPLETED', null);
+
+    await h.service.execute(input);
+    expect(h.worktreesCreated).toHaveLength(1);
+    expect(h.setups.map((setup) => setup.worktreeId)).toEqual([
+      '00000000-0000-4000-8000-0000000000aa',
+      '00000000-0000-4000-8000-0000000000aa',
+    ]);
+    await h.service.setupFinished(request.id, 'setup-2', 'COMPLETED', null);
+    [current] = await h.service.list({ projectId: PROJECT });
+    expect(current).toMatchObject({ status: 'EXECUTED', preparation: null });
+    expect(h.approvals).toHaveLength(1);
+    expect(h.approvals[0]).toMatchObject({
+      requestId: '00000000-0000-4000-8000-0000000000e2',
+      worktreeId: '00000000-0000-4000-8000-0000000000aa',
+    });
+  });
+
+  it('keeps a request that has a worktree in it', async () => {
+    const h = harness();
+    const request = await planned(h);
+    await h.service.execute({
+      id: request.id,
+      executionRequestId: '00000000-0000-4000-8000-0000000000e3',
+      agents,
+      worktree: { setupCommand: 'npm ci' },
+    });
+    await h.service.setupFinished(request.id, 'setup-1', 'CANCELLED', null);
+    await expect(
+      h.service.execute({
+        id: request.id,
+        executionRequestId: '00000000-0000-4000-8000-0000000000e4',
+        agents,
+        worktree: null,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 });

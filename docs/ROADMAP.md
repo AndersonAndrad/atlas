@@ -9,7 +9,7 @@
 | M4a       | SDD-004 A       | Git workflow: Git view, staging, diff, Conventional Commits, push/pull/fetch, branches          | Implemented — awaiting approval       |
 | M4b       | SDD-004 B       | Claude Code and Codex execution through ATLAS Sessions                                          | Not started (needs its own plan)      |
 | M5a       | SDD-005 A1      | Shared Context: memory, tasks, decisions, handoffs, managed Claude/Codex sessions in terminals  | Implemented — awaiting approval       |
-| M5b       | SDD-005 A2–C    | AI Team leader and plan (PLAN-066); automatic capture, parallel teams, continuity not started   | Partially implemented                 |
+| M5b       | SDD-005 A2–C    | AI Team leader and plan (PLAN-066), parallel teams in worktrees (PLAN-067); capture not started | Partially implemented                 |
 | M6a       | SDD-006 A       | Context retrieval: ranking, budgets, freshness, deduplication, cache, health, preview           | Implemented — awaiting approval       |
 | M6b       | SDD-006 B       | Skills Hub: registry, discovery, compatibility, activation, versioning, UI                      | Implemented — awaiting approval       |
 | M6c       | SDD-006 C       | Execution packages, role-specific preparation, provider switching (after SDD-004 B, SDD-005 B)  | Not started (blocked)                 |

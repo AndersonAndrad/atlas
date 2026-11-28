@@ -764,9 +764,12 @@ describe('desktop IPC handlers', () => {
         data: { projectId: project.id, cwd: project.workspacePath, status: 'RUNNING' },
       });
 
+      // A project terminal elsewhere than its folder is refused: the window may only name
+      // folders picked in the native dialog, and the Engine only accepts the project's
+      // registered worktrees (PLAN-067; worktree terminals open through worktrees.openTerminal).
       expect(
         await invoke(IPC_CHANNELS.createTerminal, { projectId: project.id, cwd: '/etc' }),
-      ).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
+      ).toMatchObject({ ok: false, error: { code: 'PROJECT_PATH_INVALID' } });
       expect(
         await invoke(IPC_CHANNELS.createTerminal, {
           projectId: '00000000-0000-4000-8000-000000000000',
