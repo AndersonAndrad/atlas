@@ -445,6 +445,18 @@ const api: AtlasApi = {
   processes: {
     overview: () => ipcRenderer.invoke(IPC_CHANNELS.processesOverview),
   },
+  appBuilds: {
+    overview: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsOverview, projectId),
+    list: (input) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsList, input),
+    start: (input) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsStart, input),
+    refresh: (buildId) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsRefresh, buildId),
+    setValidation: (input) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsSetValidation, input),
+    download: (buildId, suggestedName) =>
+      ipcRenderer.invoke(IPC_CHANNELS.appBuildsDownload, buildId, suggestedName),
+    openPage: (url) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsOpenPage, url),
+    setToken: (token) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsSetToken, token),
+    removeToken: () => ipcRenderer.invoke(IPC_CHANNELS.appBuildsRemoveToken),
+  },
   teamRequests: {
     options: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsOptions, { projectId }),
     list: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsList, { projectId }),

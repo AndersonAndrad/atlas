@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Sparkles,
   SquareCode,
+  Smartphone,
   SquareTerminal,
   Zap,
   type LucideIcon,
@@ -32,6 +33,7 @@ export type AppView =
   | 'editor'
   | 'git'
   | 'pull-requests'
+  | 'app-builds'
   | 'preflight'
   | 'operations'
   | 'containers'
@@ -59,6 +61,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'editor', label: 'Editor', icon: SquareCode, view: 'editor' },
   { id: 'git', label: 'Git', icon: GitBranch, view: 'git' },
   { id: 'pull-requests', label: 'Pull requests', icon: GitPullRequest, view: 'pull-requests' },
+  { id: 'app-builds', label: 'App Builds', icon: Smartphone, view: 'app-builds' },
   { id: 'preflight', label: 'Preflight', icon: ShieldCheck, view: 'preflight' },
   { id: 'operations', label: 'Operations', icon: Activity, view: 'operations' },
   { id: 'containers', label: 'Containers', icon: Boxes, view: 'containers' },

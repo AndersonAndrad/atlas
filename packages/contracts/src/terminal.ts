@@ -284,6 +284,8 @@ export type TerminalEvent =
   | { type: 'team-request'; request: TeamRequest }
   /** Worktrees of a project were created, merged or removed (PLAN-067); clients reload. */
   | { type: 'worktrees'; projectId: string }
+  /** App builds of a project changed (PLAN-069); clients reload. */
+  | { type: 'app-builds'; projectId: string }
   /**
    * Open pull requests were read again, by hand or automatically (SDD-024 Task 04
    * Milestone C); clients reload the last result.

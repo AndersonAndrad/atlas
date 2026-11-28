@@ -1292,4 +1292,24 @@ export const MIGRATIONS: readonly Migration[] = [
         WHERE status <> 'REMOVED';
     `,
   },
+  {
+    version: 28,
+    name: 'app_builds',
+    // EAS app builds read from the local `eas` CLI (PLAN-069), with the user's validation
+    // checklist. The build itself lives on EAS; this keeps what was last read, so the list
+    // shows without network and active builds can be followed. Deleted with their project.
+    sql: `
+      CREATE TABLE app_builds (
+        id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+        project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+        app_dir TEXT NOT NULL CHECK (length(app_dir) <= 500),
+        status TEXT NOT NULL CHECK (length(status) BETWEEN 1 AND 40),
+        created_at TEXT NOT NULL,
+        data TEXT NOT NULL CHECK (json_valid(data) AND length(data) <= 65536)
+      ) STRICT;
+      CREATE INDEX app_builds_app ON app_builds (project_id, app_dir, created_at);
+      CREATE INDEX app_builds_active ON app_builds (status)
+        WHERE status IN ('NEW', 'IN_QUEUE', 'IN_PROGRESS', 'PENDING_CANCEL');
+    `,
+  },
 ];

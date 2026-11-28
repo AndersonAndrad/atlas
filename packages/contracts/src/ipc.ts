@@ -104,6 +104,14 @@ import type {
 import type { ProjectWorktreeView, RemovedWorktree, RemoveWorktreeInput } from './worktree.js';
 import type { ProcessOverview } from './processes.js';
 import type {
+  AppBuild,
+  AppBuildDownload,
+  AppBuildsOverview,
+  ListAppBuildsInput,
+  SetAppBuildValidationInput,
+  StartAppBuildInput,
+} from './app-builds.js';
+import type {
   CheckNoteLinksInput,
   CreateNoteInput,
   NoteLinkStatus,
@@ -418,6 +426,15 @@ export const IPC_CHANNELS = {
   gitRunPreCommitStep: 'atlas:git:run-pre-commit-step',
   gitCancelPreCommitStep: 'atlas:git:cancel-pre-commit-step',
   processesOverview: 'atlas:processes:overview',
+  appBuildsOverview: 'atlas:app-builds:overview',
+  appBuildsList: 'atlas:app-builds:list',
+  appBuildsStart: 'atlas:app-builds:start',
+  appBuildsRefresh: 'atlas:app-builds:refresh',
+  appBuildsSetValidation: 'atlas:app-builds:set-validation',
+  appBuildsDownload: 'atlas:app-builds:download',
+  appBuildsOpenPage: 'atlas:app-builds:open-page',
+  appBuildsSetToken: 'atlas:app-builds:set-token',
+  appBuildsRemoveToken: 'atlas:app-builds:remove-token',
   gitMergePreview: 'atlas:git:merge-preview',
   gitMerge: 'atlas:git:merge',
   gitAbortMerge: 'atlas:git:abort-merge',
@@ -1363,6 +1380,24 @@ export interface AtlasApi {
   /** Everything ATLAS runs now (PLAN-068), read on demand. */
   processes: {
     overview(): Promise<IpcResult<ProcessOverview>>;
+  };
+  /**
+   * App Builds (PLAN-069): EAS builds of the projects' Expo apps. Changes arrive as
+   * `app-builds` events. The token goes in once and never comes back.
+   */
+  appBuilds: {
+    overview(projectId: string): Promise<IpcResult<AppBuildsOverview>>;
+    list(input: ListAppBuildsInput): Promise<IpcResult<AppBuild[]>>;
+    /** Queues the build as a job after the user confirmed (`confirm: true`). */
+    start(input: StartAppBuildInput): Promise<IpcResult<BackgroundJob>>;
+    refresh(buildId: string): Promise<IpcResult<AppBuild>>;
+    setValidation(input: SetAppBuildValidationInput): Promise<IpcResult<AppBuild>>;
+    /** Asks where to save the file; null when the user cancelled. */
+    download(buildId: string, suggestedName: string): Promise<IpcResult<AppBuildDownload | null>>;
+    /** Opens an https page or file of expo.dev in the browser. */
+    openPage(url: string): Promise<IpcResult<null>>;
+    setToken(token: string): Promise<IpcResult<null>>;
+    removeToken(): Promise<IpcResult<null>>;
   };
   /**
    * AI Team (PLAN-066): requests, their read-only leader's plan and the team they start.

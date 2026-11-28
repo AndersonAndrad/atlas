@@ -1,6 +1,6 @@
 {
   "name": "@atlas/desktop",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "private": true,
   "type": "module",
   "description": "A.T.L.A.S desktop application",
@@ -16,7 +16,8 @@
   "dependencies": {
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/headless": "6.0.0",
-    "node-pty": "1.1.0"
+    "node-pty": "1.1.0",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@atlas/context": "workspace:*",

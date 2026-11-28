@@ -24,6 +24,8 @@ export const NOTIFICATION_CATEGORIES = [
   'BACKGROUND_TASK',
   /** Review requests of the Pull Request Center (SDD-024 Task 04 Milestone D). */
   'PULL_REQUEST',
+  /** EAS app builds that finished or failed (PLAN-069). */
+  'APP_BUILD',
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
@@ -66,6 +68,8 @@ export const NotificationActionSchema = z.discriminatedUnion('type', [
   }),
   /** The Pull requests view (SDD-024 Task 04 Milestone D); never the provider's page. */
   z.object({ type: z.literal('pull-requests') }),
+  /** An app build in the App Builds view (PLAN-069). */
+  z.object({ type: z.literal('app-build'), buildId: z.uuid(), projectId: z.uuid() }),
 ]);
 export type NotificationAction = z.infer<typeof NotificationActionSchema>;
 

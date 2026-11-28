@@ -1069,3 +1069,25 @@ superseded decisions are marked, not deleted.
   - Project terminals may start outside the project folder, in its worktrees only.
   - Each worktree needs its own dependencies and untracked files.
   - Rolling back to 0.51.0 needs a database copy; Git keeps the worktrees and branches.
+
+## ADR-079 — App Builds use the local `eas` CLI and follow active builds by polling (PLAN-069)
+
+- **Context**: The user validates Expo apps (APK) before releasing them to the stores and
+  wanted ATLAS to tell when an EAS build is ready, with its link. The flow done by hand was
+  `eas build --no-wait --json`, then `eas build:view --json` until `FINISHED`, or a webhook.
+- **Decision**:
+  - ATLAS runs the project's or the system's `eas` (never `npx eas-cli@latest`), without a
+    shell, with timeouts, reading its `--json` output tolerantly.
+  - Builds are stored (migration v28); active ones are checked every minute only while one is
+    active, and their end is notified once.
+  - Builds start only after the user confirms, as an `INTEGRATION` job.
+  - Downloads are written to a path the main process asked for, with a SHA-256.
+  - An optional EXPO_TOKEN reuses the hosting credential vault under a reserved id.
+- **Alternatives**: the Expo GraphQL API (rejected: not documented as public); a webhook
+  (rejected: needs a public address); `npx eas-cli@latest` (rejected: unreviewed code on every
+  run, against exact versions); a separate token vault (rejected: duplicates the encrypted
+  path that exists).
+- **Consequences**:
+  - Up to a minute between a build ending and the notification.
+  - `eas` must be installed in the project or on PATH.
+  - New pinned dependency `qrcode-generator` 2.0.4 for the QR code.

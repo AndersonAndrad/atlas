@@ -312,6 +312,13 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
       return null;
     },
     'processes.overview': () => engine.processOverview(),
+    'appBuilds.overview': ([input]: [unknown]) => engine.appBuilds.overview(input),
+    'appBuilds.list': ([input]: [unknown]) => engine.appBuilds.list(input),
+    'appBuilds.start': ([input]: [unknown]) => engine.appBuilds.start(input),
+    'appBuilds.refresh': ([id]: [unknown]) => engine.appBuilds.refresh(id),
+    'appBuilds.setValidation': ([input]: [unknown]) => engine.appBuilds.setValidation(input),
+    'appBuilds.download': ([input]: [{ buildId: string; path: string }]) =>
+      engine.appBuilds.download(input),
     'git.getProjectSettings': async ([projectId]: [string]) => {
       await projects.getDetails(projectId);
       const { settings, invalid } = await engine.projectGitSettings.read(projectId);

@@ -70,6 +70,12 @@ import {
   type OpenContainerLogsInput,
   HostingAccountIdSchema,
   HostingWebUrlSchema,
+  AppBuildIdSchema,
+  EXPO_TOKEN_CREDENTIAL_ID,
+  ExpoTokenSchema,
+  ListAppBuildsSchema,
+  SetAppBuildValidationSchema,
+  StartAppBuildSchema,
   SaveHostingCredentialSchema,
   type HostingCredentialStoreStatus,
   type SaveHostingCredentialInput,
@@ -154,6 +160,30 @@ export const ExternalUrlSchema = z
     }
   }, 'Only web and e-mail links can be opened.');
 /** Links shown for an extension (homepage, repository): https web pages only. */
+/** Pages and artifacts of expo.dev, the only addresses App Builds opens (PLAN-069). */
+export const ExpoPageSchema = z
+  .string()
+  .max(2048)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        url.protocol === 'https:' &&
+        url.username === '' &&
+        (url.hostname === 'expo.dev' || url.hostname.endsWith('.expo.dev'))
+      );
+    } catch {
+      return false;
+    }
+  }, 'Only expo.dev pages can be opened.');
+
+/** A plain file name suggested to the save dialog. */
+const AppBuildFileNameSchema = z
+  .string()
+  .min(1)
+  .max(120)
+  .regex(/^[A-Za-z0-9._ -]+$/, 'Invalid file name.');
+
 export const ExtensionLinkSchema = z
   .string()
   .max(2048)
@@ -955,6 +985,43 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
   );
   gitCall(IPC_CHANNELS.gitCancelPreCommitStep, z.tuple([z.uuid()]), 'git.cancelPreCommitStep');
   gitCall(IPC_CHANNELS.processesOverview, NoArgs, 'processes.overview');
+  // App Builds (PLAN-069). The download path comes from the native save dialog here, never
+  // from the window; the EXPO_TOKEN is encrypted by the vault and handed to the Engine.
+  gitCall(IPC_CHANNELS.appBuildsOverview, z.tuple([ProjectIdSchema]), 'appBuilds.overview');
+  gitCall(IPC_CHANNELS.appBuildsList, z.tuple([ListAppBuildsSchema]), 'appBuilds.list');
+  gitCall(IPC_CHANNELS.appBuildsStart, z.tuple([StartAppBuildSchema]), 'appBuilds.start');
+  gitCall(IPC_CHANNELS.appBuildsRefresh, z.tuple([AppBuildIdSchema]), 'appBuilds.refresh');
+  gitCall(
+    IPC_CHANNELS.appBuildsSetValidation,
+    z.tuple([SetAppBuildValidationSchema]),
+    'appBuilds.setValidation',
+  );
+  handle(
+    IPC_CHANNELS.appBuildsDownload,
+    z.tuple([AppBuildIdSchema, AppBuildFileNameSchema]),
+    async ([buildId, suggestedName]) => {
+      const destination = await deps.chooseSavePath(suggestedName as string);
+      if (destination === null) return null;
+      return engine.call('appBuilds.download', {
+        buildId: buildId as string,
+        path: destination,
+      });
+    },
+  );
+  handle(IPC_CHANNELS.appBuildsOpenPage, z.tuple([ExpoPageSchema]), async ([url]) => {
+    await deps.openExternal(url as string);
+    return null;
+  });
+  handle(IPC_CHANNELS.appBuildsSetToken, z.tuple([ExpoTokenSchema]), async ([token]) => {
+    await deps.hostingVault.save(EXPO_TOKEN_CREDENTIAL_ID, token as string);
+    await deps.setHostingCredential(EXPO_TOKEN_CREDENTIAL_ID, token as string);
+    return null;
+  });
+  handle(IPC_CHANNELS.appBuildsRemoveToken, NoArgs, async () => {
+    await deps.hostingVault.remove(EXPO_TOKEN_CREDENTIAL_ID);
+    await deps.setHostingCredential(EXPO_TOKEN_CREDENTIAL_ID, null);
+    return null;
+  });
   gitCall(IPC_CHANNELS.gitMergePreview, z.tuple([GitMergeInputSchema]), 'git.mergePreview');
   gitCall(IPC_CHANNELS.gitMerge, z.tuple([GitMergeInputSchema]), 'git.merge');
   gitCall(IPC_CHANNELS.gitAbortMerge, RootArgs, 'git.abortMerge');

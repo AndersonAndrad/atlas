@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-11-28 — PLAN-068 (processes drawer, faster commits, project window).
+Last updated: 2026-11-28 — PLAN-069 (App Builds: EAS builds validated before the stores).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -88,7 +88,27 @@ that plans the agents, an AI instance per agent) is implemented and awaits appro
 into the base branch after the user commits) is implemented and awaits approval. Version
 0.52.0 (schema v27). PLAN-068 (processes drawer, Approve all, Include all, amend, commit
 message drafts, commit checks run by hand, central project window) is implemented and awaits
-approval. Version 0.53.0 (schema v27).
+approval. Version 0.53.0 (schema v27). PLAN-069 (App Builds: Expo EAS builds followed and
+validated before a store release) is implemented and awaits approval. Version 0.54.0 (schema
+v28).
+
+## PLAN-069 — App Builds: EAS builds validated before the stores
+
+- Approved 2026-11-28 by Anderson Andrade ("aprovado pode seguir com os recomendados"), with
+  the recommendations for Q1–Q5. R1–R7 were presented but not acknowledged by ID. Details:
+  SDD-027 and ADR-079.
+- What changed: an **App Builds** view finds the Expo apps of a project (`eas.json`), lists
+  their EAS builds through the local `eas` CLI (never `npx eas-cli@latest`), starts a build
+  after confirmation as a background job, follows active builds every minute and notifies
+  when one is ready or failed, and offers the build page, a QR code, a download with SHA-256
+  and a validation checklist. An EXPO_TOKEN can be saved encrypted.
+- New dependency: `qrcode-generator` 2.0.4 (MIT, no dependencies, exact version) in the
+  desktop app, for the QR code.
+- Migration v28 (`app_builds`). Rolling back to 0.53.0 needs a database copy taken before
+  0.54.0 first ran.
+- Validation: unit, persistence, Engine and IPC tests with a fake `eas`. The E2E spec was
+  written but not run in this session (Docker was not running). A manual check with the real
+  `eas` and an Expo account is pending.
 
 ## PLAN-068 — Processes drawer, faster commits and the project window
 

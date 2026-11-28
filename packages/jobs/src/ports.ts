@@ -2,6 +2,7 @@ import type {
   BackgroundJob,
   CreateCommandJob,
   CreateAgentJob,
+  CreateIntegrationJob,
   CreateGitJob,
   CreatePreflightJob,
   JobAttempt,
@@ -46,7 +47,7 @@ export interface JobRepository {
 }
 
 export type CreateJobRequest =
-  CreateCommandJob | CreatePreflightJob | CreateGitJob | CreateAgentJob;
+  CreateCommandJob | CreatePreflightJob | CreateGitJob | CreateAgentJob | CreateIntegrationJob;
 
 /** What an executor resolved from a request; the service adds ids, times and status. */
 export interface PreparedJob {

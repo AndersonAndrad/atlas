@@ -17,6 +17,7 @@ import { SettingsView } from './components/SettingsView';
 import { GitView, type GitOpenRequest } from './git/components/GitView';
 import { PullRequestsView } from './hosting/components/PullRequestsView';
 import { TeamView } from './team/components/TeamView';
+import { AppBuildsView } from './app-builds/components/AppBuildsView';
 import { ProcessesButton } from './processes/components/ProcessesDrawer';
 import { ContextView, type ContextOpenRequest } from './context/components/ContextView';
 import { SkillsView } from './skills/components/SkillsView';
@@ -282,6 +283,11 @@ export function App() {
         });
         return;
       }
+      if (action.type === 'app-build') {
+        // The build list lives in the App Builds view.
+        setView('app-builds');
+        return;
+      }
       if (action.type === 'pull-requests') {
         // The list lives in the Pull requests view; nothing to check first.
         setView('pull-requests');
@@ -464,6 +470,7 @@ export function App() {
               />
             )}
             {view === 'pull-requests' && <PullRequestsView />}
+            {view === 'app-builds' && <AppBuildsView projects={projects} />}
             {view === 'team' && (
               <TeamView
                 projects={projects}

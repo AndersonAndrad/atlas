@@ -73,7 +73,9 @@ export type JobExecutionReference =
   /** The project audit an AGENT job runs (SDD-026); its results live in the audit. */
   | { type: 'project-audit'; auditId: string }
   /** The AI Team leader analysis an AGENT job runs (PLAN-066); its plan lives in the request. */
-  | { type: 'team-plan'; requestId: string };
+  | { type: 'team-plan'; requestId: string }
+  /** The EAS builds an INTEGRATION job started (PLAN-069). */
+  | { type: 'app-builds'; projectId: string; buildIds: string[] };
 
 /** Git actions that run as background jobs (SDD-025 Task 01). */
 export const GIT_JOB_ACTIONS = ['push', 'pull', 'fetch'] as const;
@@ -125,6 +127,14 @@ export type JobPayload =
       type: 'AGENT';
       kind: 'team-plan';
       requestId: string;
+    }
+  | {
+      /** Starts an EAS build of an Expo app (PLAN-069); the build itself runs on EAS. */
+      type: 'INTEGRATION';
+      kind: 'eas-build';
+      appDir: string;
+      platform: 'android' | 'ios';
+      profile: string;
     };
 
 export interface BackgroundJob {
@@ -269,17 +279,30 @@ export const CreateAgentJobSchema = z.union([
   }),
 ]);
 
+/** Starts an EAS build the user confirmed with `appBuilds.start` (PLAN-069). */
+export const CreateIntegrationJobSchema = z.strictObject({
+  type: z.literal('INTEGRATION'),
+  kind: z.literal('eas-build'),
+  projectId: ProjectIdSchema,
+  appDir: z.string().max(500),
+  platform: z.enum(['android', 'ios']),
+  profile: z.string().min(1).max(100),
+  priority: z.enum(JOB_PRIORITIES).default('NORMAL'),
+});
+
 export const CreateJobSchema = z.union([
   CreateCommandJobSchema,
   CreatePreflightJobSchema,
   CreateGitJobSchema,
   CreateAgentJobSchema,
+  CreateIntegrationJobSchema,
 ]);
 export type CreateJobInput = z.input<typeof CreateJobSchema>;
 export type CreateCommandJob = z.output<typeof CreateCommandJobSchema>;
 export type CreatePreflightJob = z.output<typeof CreatePreflightJobSchema>;
 export type CreateGitJob = z.output<typeof CreateGitJobSchema>;
 export type CreateAgentJob = z.output<typeof CreateAgentJobSchema>;
+export type CreateIntegrationJob = z.output<typeof CreateIntegrationJobSchema>;
 
 export const JobListQuerySchema = z.strictObject({
   statuses: z.array(z.enum(JOB_STATUSES)).min(1).max(JOB_STATUSES.length).optional(),

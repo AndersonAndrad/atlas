@@ -55,7 +55,7 @@ describe('project worktrees in SQLite (migration v27)', () => {
     expect(getSchemaVersion(db)).toBe(26);
     db.close();
     db = openDatabase({ filePath: file });
-    expect(getSchemaVersion(db)).toBe(27);
+    expect(getSchemaVersion(db)).toBe(28);
     expect(db.prepare('SELECT COUNT(*) AS n FROM project_worktrees').get()).toEqual({ n: 0 });
   });
 

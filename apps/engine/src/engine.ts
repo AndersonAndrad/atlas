@@ -11,6 +11,7 @@ import {
   parseInput,
   RunPreCommitStepSchema,
   type PreCommitStepRun,
+  EXPO_TOKEN_CREDENTIAL_ID,
   type ProcessOverview,
   isFinalJobStatus,
   ACTIVE_TEAM_EXECUTION_STATUSES,
@@ -66,6 +67,7 @@ import {
   SqliteTeamExecutionRepository,
   SqliteTeamRequestRepository,
   SqliteProjectWorktreeRepository,
+  SqliteAppBuildRepository,
   SqliteTerminalGroupRepository,
   SqliteTerminalSessionRepository,
   getSchemaVersion,
@@ -174,6 +176,8 @@ import { GIT_SHUTDOWN_TIMEOUT_MS } from './shutdown-timing.js';
 import { GitJobExecutor } from './jobs/git-executor.js';
 import { AuditJobExecutor } from './jobs/audit-executor.js';
 import { ProjectWorktreeService } from './worktrees.js';
+import { AppBuildJobExecutor, AppBuildService, operatingSystemUser } from './app-builds.js';
+import { EasCliRunner } from './adapters/eas-cli.js';
 import { processOverview } from './processes.js';
 import { listProcesses } from './adapters/process-commands.js';
 import { ProjectAuditService, type AuditProviderRunner } from '@atlas/audit';
@@ -248,6 +252,8 @@ export interface Engine {
   readonly teamRequests: TeamRequestService;
   /** Git worktrees of AI teams (PLAN-067). */
   readonly worktrees: ProjectWorktreeService;
+  /** EAS app builds of the projects' Expo apps (PLAN-069). */
+  readonly appBuilds: AppBuildService;
   /** Where a project is in Analyze → Review → Tasks → Execute → Review (PLAN-056). */
   projectWorkflow(projectId: string): Promise<ProjectWorkflowSummary>;
   /** Docker through the Docker CLI (SDD-013 Milestone A); optional, never required. */
@@ -1110,6 +1116,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
               logger,
             }),
             new PreflightJobExecutor(preflight),
+            new AppBuildJobExecutor(() => appBuilds),
             new AuditJobExecutor({
               audits: () => audits,
               teamRequests: () => teamRequests,
@@ -1831,6 +1838,41 @@ export function createEngine(options: EngineOptions = {}): Engine {
     generateId: randomUUID,
     logger,
   });
+  // App Builds (PLAN-069): the local `eas` CLI, never `npx eas-cli@latest`.
+  const appBuilds: AppBuildService = new AppBuildService({
+    store: new SqliteAppBuildRepository(db),
+    project: async (projectId) => {
+      const project = await projects.findById(projectId);
+      if (project === null) return null;
+      const details = await projects.getDetails(projectId);
+      return {
+        id: project.id,
+        name: project.name,
+        workspacePath: project.workspacePath,
+        available: details.availability.status === 'available',
+      };
+    },
+    cli: new EasCliRunner({
+      searchPath: cliSearchPath,
+      env: () =>
+        terminalEnvironment?.shellEnvironment() ??
+        Object.fromEntries(
+          Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+        ),
+      platform,
+      token: () => hostingCredentials.get(EXPO_TOKEN_CREDENTIAL_ID) ?? null,
+    }),
+    hasToken: () => hostingCredentials.has(EXPO_TOKEN_CREDENTIAL_ID),
+    jobs: { create: (input) => jobs.create(input, 'desktop') },
+    publish: async (input) => {
+      await notifications.publish(input);
+    },
+    redact: redactCredentials,
+    user: operatingSystemUser,
+    onChanged: (projectId) => terminals?.publish({ type: 'app-builds', projectId }),
+    clock,
+    logger,
+  });
   // The setup command of a team's worktree ended: the waiting team starts, or reports why.
   jobs.subscribe((job) => {
     if (job.payload.type !== 'COMMAND' || job.payload.worktreeId === undefined) return;
@@ -2179,6 +2221,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     teamExecutions,
     teamRequests,
     worktrees,
+    appBuilds,
     projectWorkflow: async (projectId) => {
       const target = await resolveContextTarget({ projectId });
       const [review, tasks, teams] = await Promise.all([
@@ -2360,6 +2403,8 @@ export function createEngine(options: EngineOptions = {}): Engine {
         usageTimer = setInterval(collectUsage, USAGE_SCHEDULE_MS);
         usageTimer.unref?.();
       }
+      // Active EAS builds are followed again after a restart (PLAN-069).
+      if (ownsExecution) appBuilds.startFollowing();
       // The automatic pull request refresh asks providers with tokens only the desktop
       // Engine host holds; it stays off unless the user turned it on (PLAN-064).
       if (ownsExecution) {
@@ -2477,6 +2522,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
       if (ownsExecution) {
         if (usageTimer !== undefined) clearInterval(usageTimer);
         pullRequestWatcher.stop();
+        appBuilds.stopFollowing();
         await usageInbox.close();
         await llmSessions.close();
         // Runs still active are recorded as interrupted at the next start.

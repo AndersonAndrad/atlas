@@ -40,6 +40,7 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
     atlasKeys: [
       'ai',
       'app',
+      'appBuilds',
       'audit',
       'context',
       'dialog',

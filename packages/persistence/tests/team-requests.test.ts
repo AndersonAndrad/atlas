@@ -68,7 +68,7 @@ describe('AI Team requests in SQLite (migration v26)', () => {
     expect(getSchemaVersion(db)).toBe(25);
     db.close();
     db = openDatabase({ filePath: file });
-    expect(getSchemaVersion(db)).toBe(27);
+    expect(getSchemaVersion(db)).toBe(28);
     expect(db.prepare('SELECT COUNT(*) AS n FROM team_requests').get()).toEqual({ n: 0 });
   });
 

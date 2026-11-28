@@ -16,6 +16,16 @@ import {
 } from './team-request.js';
 import type { ProcessOverview } from './processes.js';
 import {
+  AppBuildIdSchema,
+  AppBuildsOverviewSchema,
+  ListAppBuildsSchema,
+  SetAppBuildValidationSchema,
+  StartAppBuildSchema,
+  type AppBuild,
+  type AppBuildDownload,
+  type AppBuildsOverview,
+} from './app-builds.js';
+import {
   ListWorktreesSchema,
   MergeWorktreeSchema,
   OpenWorktreeTerminalSchema,
@@ -466,6 +476,15 @@ export const ENGINE_METHOD_PARAMS = {
   'git.cancelPreCommitStep': z.tuple([z.uuid()]),
   // Everything running now (PLAN-068); desktop only.
   'processes.overview': z.tuple([]),
+  // App Builds (PLAN-069); desktop only. `download` takes a path chosen in the main process.
+  'appBuilds.overview': z.tuple([AppBuildsOverviewSchema]),
+  'appBuilds.list': z.tuple([ListAppBuildsSchema]),
+  'appBuilds.start': z.tuple([StartAppBuildSchema]),
+  'appBuilds.refresh': z.tuple([AppBuildIdSchema]),
+  'appBuilds.setValidation': z.tuple([SetAppBuildValidationSchema]),
+  'appBuilds.download': z.tuple([
+    z.strictObject({ buildId: AppBuildIdSchema, path: z.string().min(1).max(4096) }),
+  ]),
   'git.push': z.tuple([GitPushInputSchema]),
   'git.pull': z.tuple([GitPullInputSchema]),
   'git.pullInfo': z.tuple([GitRepositoryRootSchema]),
@@ -858,6 +877,12 @@ export interface EngineMethodResults {
   'git.runPreCommitStep': PreCommitStepRun;
   'git.cancelPreCommitStep': null;
   'processes.overview': ProcessOverview;
+  'appBuilds.overview': AppBuildsOverview;
+  'appBuilds.list': AppBuild[];
+  'appBuilds.start': BackgroundJob;
+  'appBuilds.refresh': AppBuild;
+  'appBuilds.setValidation': AppBuild;
+  'appBuilds.download': AppBuildDownload;
   'git.push': GitOperation;
   'git.pull': GitOperation;
   'git.pullInfo': GitPullInfo;

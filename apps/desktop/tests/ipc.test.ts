@@ -8,6 +8,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_GIT_PREFERENCES,
+  EXPO_TOKEN_CREDENTIAL_ID,
   DEFAULT_PROJECT_GIT_SETTINGS,
   IPC_CHANNELS,
   IPC_SEND_CHANNELS,
@@ -203,6 +204,55 @@ describe('desktop IPC handlers', () => {
       ok: true,
       data: { available: false, reason: 'No store.' },
     });
+  });
+
+  it('opens only expo.dev pages and keeps the Expo token in the vault (PLAN-069)', async () => {
+    expect(
+      await invoke(
+        IPC_CHANNELS.appBuildsOpenPage,
+        'https://expo.dev/accounts/a/projects/b/builds/c',
+      ),
+    ).toEqual({ ok: true, data: null });
+    for (const url of [
+      'http://expo.dev/x',
+      'https://expo.dev.evil.example/x',
+      'https://evil.example',
+    ]) {
+      expect(await invoke(IPC_CHANNELS.appBuildsOpenPage, url)).toMatchObject({
+        ok: false,
+        error: { code: 'VALIDATION_FAILED' },
+      });
+    }
+    expect(opened).toEqual(['https://expo.dev/accounts/a/projects/b/builds/c']);
+
+    expect(await invoke(IPC_CHANNELS.appBuildsSetToken, 'expo_token_value_123')).toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(vault.get(EXPO_TOKEN_CREDENTIAL_ID)).toBe('expo_token_value_123');
+    expect(await invoke(IPC_CHANNELS.appBuildsSetToken, 'has space token')).toMatchObject({
+      ok: false,
+      error: { code: 'VALIDATION_FAILED' },
+    });
+    await invoke(IPC_CHANNELS.appBuildsRemoveToken);
+    expect(vault.has(EXPO_TOKEN_CREDENTIAL_ID)).toBe(false);
+
+    // The window names a build and a file name; the folder comes from the save dialog.
+    savePath = null;
+    expect(
+      await invoke(
+        IPC_CHANNELS.appBuildsDownload,
+        '11111111-1111-4111-8111-111111111111',
+        'app-1.0.0.apk',
+      ),
+    ).toEqual({ ok: true, data: null });
+    expect(
+      await invoke(
+        IPC_CHANNELS.appBuildsDownload,
+        '11111111-1111-4111-8111-111111111111',
+        '../escape/app.apk',
+      ),
+    ).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
   });
 
   it('stores system notification preferences (SDD-009 Milestone B)', async () => {
