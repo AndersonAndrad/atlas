@@ -102,6 +102,7 @@ import type {
   UpdateTeamRequestInput,
 } from './team-request.js';
 import type { ProjectWorktreeView, RemovedWorktree, RemoveWorktreeInput } from './worktree.js';
+import type { ProcessOverview } from './processes.js';
 import type {
   CheckNoteLinksInput,
   CreateNoteInput,
@@ -260,6 +261,8 @@ import type {
 import type {
   GitBranchList,
   GitCommitContext,
+  PreCommitStepRun,
+  RunPreCommitStepInput,
   GitCommitInput,
   GitCommitResult,
   GitCommitSuggestion,
@@ -412,6 +415,9 @@ export const IPC_CHANNELS = {
   gitGetPreferences: 'atlas:git:get-preferences',
   gitSetPreferences: 'atlas:git:set-preferences',
   gitCommitContext: 'atlas:git:commit-context',
+  gitRunPreCommitStep: 'atlas:git:run-pre-commit-step',
+  gitCancelPreCommitStep: 'atlas:git:cancel-pre-commit-step',
+  processesOverview: 'atlas:processes:overview',
   gitMergePreview: 'atlas:git:merge-preview',
   gitMerge: 'atlas:git:merge',
   gitAbortMerge: 'atlas:git:abort-merge',
@@ -910,6 +916,9 @@ export interface AtlasApi {
     abortCherryPick(repositoryRoot: string): Promise<IpcResult<GitOperation>>;
     /** Projects of a repository and the commit settings each applies. */
     commitContext(repositoryRoot: string): Promise<IpcResult<GitCommitContext>>;
+    /** Runs one commit check as typed in the settings, before saving it (PLAN-068). */
+    runPreCommitStep(input: RunPreCommitStepInput): Promise<IpcResult<PreCommitStepRun>>;
+    cancelPreCommitStep(runId: string): Promise<IpcResult<null>>;
     getProjectSettings(projectId: string): Promise<IpcResult<StoredProjectGitSettings>>;
     /** Pre-commit steps are commands run by the Engine before each commit from ATLAS. */
     setProjectSettings(
@@ -1350,6 +1359,10 @@ export interface AtlasApi {
     ): Promise<IpcResult<TeamExecution>>;
     cancelTeamExecution(target: ContextTarget, id: string): Promise<IpcResult<TeamExecution>>;
     reviewTeamExecution(target: ContextTarget, id: string): Promise<IpcResult<TeamExecution>>;
+  };
+  /** Everything ATLAS runs now (PLAN-068), read on demand. */
+  processes: {
+    overview(): Promise<IpcResult<ProcessOverview>>;
   };
   /**
    * AI Team (PLAN-066): requests, their read-only leader's plan and the team they start.

@@ -1128,3 +1128,46 @@ test('keeps the Git actions at the top right and truncates long names (PLAN-020)
     'a-repository-with-a-very-long-name-that-would-push-everything-else-out-of-the-way',
   );
 });
+
+test('approves everything at once, keeps the typed message and amends the last commit (PLAN-068)', async ({
+  atlas,
+}) => {
+  const dir = atlas.workspace('quick');
+  const { git } = repositoryWithRemote(dir, path.join(atlas.root, 'home'));
+  writeFileSync(path.join(dir, 'notes.txt'), 'draft\n');
+  atlas.cli('project', 'add', dir);
+  const { page } = await atlas.launch();
+  await openGit(page);
+
+  // One click approves the changed and the new files together.
+  await page.getByTestId('git-approve-everything').click();
+  await expect(file(page, 'staged', 'README.md')).toBeVisible();
+  await expect(file(page, 'staged', 'notes.txt')).toBeVisible();
+  git('reset', '-q');
+
+  // A typed message survives closing the dialog.
+  await page.getByRole('button', { name: 'Commit…' }).click();
+  let dialog = page.getByTestId('commit-dialog');
+  await dialog.getByLabel('Commit message').fill('docs: half written');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Commit…' }).click();
+  dialog = page.getByTestId('commit-dialog');
+  await expect(dialog.getByLabel('Commit message')).toHaveValue('docs: half written');
+
+  // Include all selects every file, unstaged and new ones, without leaving the dialog.
+  await dialog.getByTestId('commit-include-all').click();
+  await expect(dialog.getByTestId('commit-file-count')).toHaveText('2 files');
+
+  // Amend joins them to the last commit (not pushed yet) and keeps its message.
+  await dialog.getByRole('checkbox', { name: /Amend the last commit/ }).click();
+  await expect(dialog.getByLabel('Commit message')).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Amend', exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 15_000 });
+  await expect
+    .poll(() => git('log', '-1', '--format=%s').trim(), { timeout: 15_000 })
+    .toBe('feat: auth');
+  expect(
+    git('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort(),
+  ).toEqual(['README.md', 'auth.ts', 'notes.txt']);
+});

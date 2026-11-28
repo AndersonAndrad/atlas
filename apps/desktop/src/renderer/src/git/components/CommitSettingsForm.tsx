@@ -29,6 +29,7 @@ import {
   waitsForReadyText,
   type StepDraft,
 } from '../commit-steps';
+import { StepRunButton } from './StepRunButton';
 
 interface CommitSettingsFormProps {
   projectId: string;
@@ -363,6 +364,7 @@ export function CommitSettingsForm({
                     Must exit with code 0 within {step.timeoutSeconds || '…'} s.
                   </p>
                 )}
+                <StepRunButton projectId={projectId} step={step} index={index} />
               </li>
             ))}
           </ol>

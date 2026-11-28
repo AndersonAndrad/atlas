@@ -5,6 +5,32 @@ revision 1). Task A04 (terminal Actions menu) implemented (PLAN-057 revision 1).
 navigation and toolbar) implemented (PLAN-058 revision 1). Task A01 (split terminals keep their context) was PLAN-045. Other tasks need
 their own plans.
 
+## Task A06 — Processes drawer and the project window (PLAN-068)
+
+Approved 2026-11-28 by Anderson Andrade, PLAN-068 revision 1, with the recommendations for
+Q1 and Q2. Version 0.53.0.
+
+- **Processes** (Q2): a button at the left of the upper toolbar, with the number of active
+  things, opens a drawer from the left listing what ATLAS runs now:
+  - **Terminals:** title, project, folder, and for a busy terminal the command lines its
+    shell started (from `ps`, POSIX; the program name on Windows), credentials masked;
+  - **AI agents and teams:** task runs, and teams with their current agent, role and
+    worktree (team members are listed under their team);
+  - **Background jobs** (queued and running, with stage and progress) and **Git operations**
+    in progress.
+
+  Each item opens its terminal, Operations, its task or the Git operations. The Engine reads
+  the overview on demand (`processes.overview`, desktop only) and stores nothing; the drawer
+  reloads every 3 s while open, and the count follows activity events (at most once a
+  second).
+
+- **Project window** (Q1): clicking the project in the upper toolbar opens a central window
+  with every project and a focused search; arrows and Enter or the pointer choose one. The
+  selected project's actions (terminals, details) stay at its bottom. The Projects drawer is
+  unchanged.
+- Tests: `apps/engine/tests/processes.test.ts` (ps parsing, shell commands, masking,
+  grouping, counts), `tests/e2e/app-toolbar.spec.ts`.
+
 ## Task A05 — Project navigation and toolbar
 
 Implemented by PLAN-058 revision 1. Approved 2026-10-28 by Anderson Andrade ("segue com a

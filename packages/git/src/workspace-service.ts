@@ -507,7 +507,10 @@ export class GitWorkspaceService {
     checks: CommitChecks = DEFAULT_COMMIT_CHECKS(input.repositoryRoot),
   ): Promise<GitCommitOutcome> {
     const { repositoryRoot } = input;
-    if (checks.enforceConventionalCommits) {
+    const amend = input.amend === true;
+    if (amend) {
+      await this.checkAmend(input);
+    } else if (checks.enforceConventionalCommits) {
       const validation = validateCommitMessage(input.message, rules);
       if (!validation.valid && !(await this.isMergeCommitMessage(repositoryRoot, input.message))) {
         throw new AtlasError('VALIDATION_FAILED', 'Invalid commit message.', {
@@ -601,11 +604,15 @@ export class GitWorkspaceService {
         // Hooks ran against the selection, so a failing commit keeps it staged for a
         // retry or for inspection in a terminal.
         try {
-          await this.write(repositoryRoot, ['commit', '-F', '-'], {
-            input: input.message,
-            timeoutMs: this.timeouts.commit,
-            ...(shell ? { env: shell.env } : {}),
-          });
+          await this.write(
+            repositoryRoot,
+            amend ? ['commit', '--amend', '--no-edit'] : ['commit', '-F', '-'],
+            {
+              ...(amend ? {} : { input: input.message }),
+              timeoutMs: this.timeouts.commit,
+              ...(shell ? { env: shell.env } : {}),
+            },
+          );
         } catch (error) {
           const failure = toFailure(error);
           const kept = snapshot === null ? '' : ' Your file selection remains staged.';
@@ -616,10 +623,12 @@ export class GitWorkspaceService {
           );
         }
         const hash = (await this.read(repositoryRoot, ['rev-parse', 'HEAD'])).trim();
-        const header = input.message.split(/\r?\n/, 1)[0]!;
+        const header = amend
+          ? (await this.read(repositoryRoot, ['log', '-1', '--format=%s'])).trim()
+          : input.message.split(/\r?\n/, 1)[0]!;
         const where = tree.branch ?? 'detached HEAD';
         return {
-          summary: `Committed ${hash.slice(0, 7)} on ${where}: ${header}${shellNote(shell)}`,
+          summary: `${amend ? 'Amended' : 'Committed'} ${hash.slice(0, 7)} on ${where}: ${header}${shellNote(shell)}`,
           value: hash,
         };
       },
@@ -1514,6 +1523,54 @@ export class GitWorkspaceService {
   }
 
   /** Refuses a commit that cannot succeed, before any step or mutation runs. */
+  /**
+   * `--amend --no-edit` needs a commit to amend, no merge or cherry-pick in progress, and
+   * the user's confirmation when the upstream already has the commit (PLAN-068 R1).
+   */
+  private async checkAmend(input: GitCommitInput): Promise<void> {
+    const { repositoryRoot } = input;
+    const head = await this.read(
+      repositoryRoot,
+      ['rev-parse', '--verify', '--quiet', 'HEAD'],
+      [0, 1],
+    );
+    if (head.exitCode !== 0) throw invalid('amend', 'There is no commit to amend yet.');
+    const tree = await this.workingTree(repositoryRoot);
+    if (tree.inProgress !== null) {
+      throw invalid('amend', `A ${tree.inProgress} is in progress. Finish or abort it first.`);
+    }
+    if (!(await this.headPushed(repositoryRoot))) return;
+    if (input.push) {
+      throw invalid(
+        'push',
+        'The upstream already has this commit: pushing the amended commit needs a force push, which ATLAS does not do.',
+      );
+    }
+    if (input.confirmAmendPushed !== true) {
+      throw invalid(
+        'confirmAmendPushed',
+        'The upstream already has this commit. Amending rewrites it, and the next push will be refused. Confirm to amend anyway.',
+      );
+    }
+  }
+
+  /** The commit an amend would change; null without commits (PLAN-068). */
+  async lastCommit(repositoryRoot: string): Promise<{ subject: string; pushed: boolean } | null> {
+    const result = await this.read(repositoryRoot, ['log', '-1', '--format=%s'], [0, 128]);
+    if (result.exitCode !== 0) return null;
+    return { subject: result.stdout.trim(), pushed: await this.headPushed(repositoryRoot) };
+  }
+
+  /** The upstream of the current branch already contains HEAD. */
+  async headPushed(repositoryRoot: string): Promise<boolean> {
+    const result = await this.read(
+      repositoryRoot,
+      ['merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
+      [0, 1, 128],
+    );
+    return result.exitCode === 0;
+  }
+
   private checkCommittable(
     tree: GitWorkingTree,
     input: GitCommitInput,

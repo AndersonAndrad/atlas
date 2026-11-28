@@ -17,6 +17,7 @@ import { SettingsView } from './components/SettingsView';
 import { GitView, type GitOpenRequest } from './git/components/GitView';
 import { PullRequestsView } from './hosting/components/PullRequestsView';
 import { TeamView } from './team/components/TeamView';
+import { ProcessesButton } from './processes/components/ProcessesDrawer';
 import { ContextView, type ContextOpenRequest } from './context/components/ContextView';
 import { SkillsView } from './skills/components/SkillsView';
 import { UsageView } from './usage/components/UsageView';
@@ -330,6 +331,19 @@ export function App() {
               role="toolbar"
               aria-label="Project and creation"
             >
+              <ProcessesButton
+                actions={{
+                  onOpenTerminal: showTerminal,
+                  onOpenJob: (jobId) => {
+                    setOperationsRequest({ jobId, nonce: Date.now() });
+                    setView('operations');
+                  },
+                  onOpenTask: (projectId, taskId) =>
+                    openContext({ ...(projectId ? { projectId } : {}), action: 'task', taskId }),
+                  onOpenGitOperations: (repositoryRoot) =>
+                    openGit({ repositoryRoot, operations: true }),
+                }}
+              />
               <ProjectSwitcher
                 projects={projects}
                 sessions={terminals.sessions ?? []}

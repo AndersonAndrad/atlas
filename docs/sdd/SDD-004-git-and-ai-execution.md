@@ -360,6 +360,33 @@ kept. If the shell cannot be read within 8 s, ATLAS's environment (also without 
 variables) is used and the operation summary ends with "your shell's environment could not
 be read; ATLAS's was used". Variables are never logged.
 
+## Commit improvements (PLAN-068)
+
+Approved 2026-11-28 by Anderson Andrade, PLAN-068 revision 1, with the recommendations for
+Q3–Q5. Version 0.53.0.
+
+- **Approve all:** one action over the review list stages every changed and new file to
+  review; the per-section actions remain.
+- **Include all** in the commit dialog selects every committable file, unstaged and untracked
+  ones included (Q4); they are staged when the commit runs, as a single selection is.
+- **Amend** (`git commit --amend --no-edit`): the selection joins the last commit, which keeps
+  its message; the commit checks run as for any commit. Refused without a commit or while a
+  merge or cherry-pick is in progress. When the upstream already contains HEAD
+  (`git merge-base --is-ancestor HEAD @{upstream}`), amending needs `confirmAmendPushed` and
+  Amend & Push is refused: the rewritten commit would need a force push, which ATLAS never
+  does (Q3). The commit context reports `lastCommit` (subject, pushed).
+- **Message drafts:** a typed message is kept per repository in the window's memory: closing
+  the dialog or leaving the Git view keeps it; a started commit clears it (a failed one gives
+  it back); closing ATLAS discards it.
+- **Run now** in the commit checks settings runs one step as typed, before saving (Q5),
+  through the same runner as a commit: the project folder, a new terminal's environment, the
+  step's mode and limits. It reports passed, failed or stopped, the reason, the duration and
+  the end of the output with credentials masked, and can be stopped
+  (`git.runPreCommitStep`, `git.cancelPreCommitStep`; desktop only).
+- Tests: `apps/engine/tests/git-amend.test.ts` (real Git: no commit, kept message, pushed
+  confirmation, no push), `apps/engine/tests/processes.test.ts` (run by hand, masking, stop,
+  CLI refusal), `apps/desktop/tests/commit-drafts.test.ts`, `tests/e2e/git.spec.ts`.
+
 ## Errors and security log (FR-408–FR-412)
 
 Expected Git failures are reported on the operation, not thrown: `authentication`,

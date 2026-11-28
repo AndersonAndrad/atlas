@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-11-28 — PLAN-067 (AI teams in parallel Git worktrees, merged after commit).
+Last updated: 2026-11-28 — PLAN-068 (processes drawer, faster commits, project window).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -86,7 +86,29 @@ awaits approval. Version 0.50.0 (schema v25). PLAN-066 (AI Team: requests, a rea
 that plans the agents, an AI instance per agent) is implemented and awaits approval. Version
 0.51.0 (schema v26). PLAN-067 (AI teams in their own Git worktrees, side by side, merged
 into the base branch after the user commits) is implemented and awaits approval. Version
-0.52.0 (schema v27).
+0.52.0 (schema v27). PLAN-068 (processes drawer, Approve all, Include all, amend, commit
+message drafts, commit checks run by hand, central project window) is implemented and awaits
+approval. Version 0.53.0 (schema v27).
+
+## PLAN-068 — Processes drawer, faster commits and the project window
+
+- Approved 2026-11-28 by Anderson Andrade ("aprovado pode seguir com os recomendados"), with
+  the recommendations for Q1–Q5. R1–R7 were presented but not acknowledged by ID. Details:
+  SDD-004 Part I "Commit improvements (PLAN-068)" and SDD-023 Task A06.
+- What changed:
+  - **Processes** (toolbar, opens from the left): terminals with the command their shell
+    started (credentials masked), AI runs and teams, background jobs and Git operations; each
+    leads to where it is managed. The toolbar counts what is active.
+  - **Git:** one **Approve all** for every changed and new file; in the commit dialog,
+    **Include all**, **Amend the last commit** (`--amend --no-edit`, with a confirmation when
+    the upstream has it, never pushed by force) and a message draft kept per repository until
+    ATLAS closes.
+  - **Commit checks:** **Run now** runs a step as typed, before saving, and shows the result.
+  - Clicking the toolbar project opens a central window with every project and a search.
+- No schema change. Rolling back to 0.52.0 needs nothing.
+- Validation: unit, real Git and Engine tests. The E2E specs were updated but not run in this
+  session (Docker was not running).
+- Next: PLAN-069 (specialists per area), then autonomous agents.
 
 ## PLAN-067 — Teams in parallel worktrees, merged after commit
 

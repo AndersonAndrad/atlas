@@ -1,5 +1,5 @@
 import type { GitDiffArea, GitFileChange, GitFileChangeKind, GitLineStats } from '@atlas/contracts';
-import { Check, Undo2 } from 'lucide-react';
+import { Check, CheckCheck, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -114,14 +114,32 @@ export function ChangesList({
   ];
 
   const { reviewed, total } = reviewProgress(files);
+  // Everything still to review, changed and new files together (PLAN-068).
+  const pending = sections
+    .filter((section) => section.action === 'stage' && section.id !== 'conflicts')
+    .flatMap((section) => section.files.map((file) => file.path));
   return (
     <div className="flex flex-col gap-3" data-testid="git-changes">
       {total > 0 && (
         <div className="flex flex-col gap-1 px-1" data-testid="git-review-progress">
-          <span className="text-muted-foreground text-xs">
-            Reviewed <strong className="text-foreground tabular-nums">{reviewed}</strong> of{' '}
-            <span className="tabular-nums">{total}</span> files · approving a file stages it
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-muted-foreground min-w-0 flex-1 text-xs">
+              Reviewed <strong className="text-foreground tabular-nums">{reviewed}</strong> of{' '}
+              <span className="tabular-nums">{total}</span> files · approving a file stages it
+            </span>
+            {pending.length > 0 && (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => onStage(pending)}
+                data-testid="git-approve-everything"
+                title="Approve every changed and new file to review"
+              >
+                <CheckCheck />
+                Approve all ({pending.length})
+              </Button>
+            )}
+          </div>
           <span
             className="bg-muted h-1 overflow-hidden rounded-full"
             role="progressbar"

@@ -14,6 +14,7 @@ import {
   GitFetchInputSchema,
   GitCherryPickInputSchema,
   GitMergeInputSchema,
+  RunPreCommitStepSchema,
   GitOperationIdSchema,
   GitOperationLogQuerySchema,
   GitReflogInputSchema,
@@ -947,6 +948,13 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
   gitCall(IPC_CHANNELS.gitSuggestMessage, z.tuple([GitPathsInputSchema]), 'git.suggestMessage');
   gitCall(IPC_CHANNELS.gitOperations, NoArgs, 'git.operations');
   gitCall(IPC_CHANNELS.gitCommitContext, RootArgs, 'git.commitContext');
+  gitCall(
+    IPC_CHANNELS.gitRunPreCommitStep,
+    z.tuple([RunPreCommitStepSchema]),
+    'git.runPreCommitStep',
+  );
+  gitCall(IPC_CHANNELS.gitCancelPreCommitStep, z.tuple([z.uuid()]), 'git.cancelPreCommitStep');
+  gitCall(IPC_CHANNELS.processesOverview, NoArgs, 'processes.overview');
   gitCall(IPC_CHANNELS.gitMergePreview, z.tuple([GitMergeInputSchema]), 'git.mergePreview');
   gitCall(IPC_CHANNELS.gitMerge, z.tuple([GitMergeInputSchema]), 'git.merge');
   gitCall(IPC_CHANNELS.gitAbortMerge, RootArgs, 'git.abortMerge');

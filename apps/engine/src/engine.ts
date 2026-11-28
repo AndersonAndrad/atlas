@@ -9,6 +9,9 @@ import {
   type CreateProjectInput,
   type UpdateProjectInput,
   parseInput,
+  RunPreCommitStepSchema,
+  type PreCommitStepRun,
+  type ProcessOverview,
   isFinalJobStatus,
   ACTIVE_TEAM_EXECUTION_STATUSES,
   type ProjectWorkflowSummary,
@@ -171,6 +174,8 @@ import { GIT_SHUTDOWN_TIMEOUT_MS } from './shutdown-timing.js';
 import { GitJobExecutor } from './jobs/git-executor.js';
 import { AuditJobExecutor } from './jobs/audit-executor.js';
 import { ProjectWorktreeService } from './worktrees.js';
+import { processOverview } from './processes.js';
+import { listProcesses } from './adapters/process-commands.js';
 import { ProjectAuditService, type AuditProviderRunner } from '@atlas/audit';
 import { CliAuditRunner } from './adapters/audit-cli.js';
 import { GitAuditWorkspace } from './adapters/audit-workspace.js';
@@ -319,6 +324,15 @@ export interface Engine {
    * the repository has one (or `projectId` among several), defaults otherwise.
    */
   gitCommitChecks(repositoryRoot: string, projectId?: string): Promise<CommitChecks>;
+  /**
+   * Runs one commit check of a project by hand, as a commit would (PLAN-068): in the
+   * project folder, with a new terminal's environment. Desktop Engine host only.
+   */
+  runPreCommitStep(input: unknown): Promise<PreCommitStepRun>;
+  /** Stops a check run by hand; nothing when it already ended. */
+  cancelPreCommitStep(runId: string): void;
+  /** Everything ATLAS runs now (PLAN-068); read on demand. */
+  processOverview(): Promise<ProcessOverview>;
   /**
    * Repositories of registered projects and open terminals. Git workflow requests
    * may only target these roots.
@@ -738,6 +752,8 @@ export function createEngine(options: EngineOptions = {}): Engine {
           shell: userShell,
           env: terminalEnvironment.shellEnvironment(),
         }));
+  /** Commit checks run by hand from the settings (PLAN-068), by the window's run id. */
+  const manualStepRuns = new Map<string, AbortController>();
   /** Every commit and push reads the environment a new terminal would have now. */
   const commitEnvironment =
     terminalEnvironment === undefined
@@ -2013,6 +2029,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     projectGitSettings,
     gitRepositories: discoverRepositories,
     gitCommitContext: async (repositoryRoot) => ({
+      lastCommit: await gitWorkspace.lastCommit(repositoryRoot).catch(() => null),
       projects: await Promise.all(
         (await repositoryProjects(repositoryRoot)).map(async (project) => {
           const { settings, invalid } = await projectGitSettings.read(project.id);
@@ -2026,6 +2043,81 @@ export function createEngine(options: EngineOptions = {}): Engine {
         }),
       ),
     }),
+    processOverview: () =>
+      processOverview({
+        terminals: () => terminals?.list() ?? [],
+        closeInfo: (terminalId) => requireTerminals().closeInfo(terminalId),
+        processes: () => listProcesses(platform),
+        projectNames: async () =>
+          new Map((await projects.findAll()).map((project) => [project.id, project.name])),
+        jobs: () => jobs.unfinished(),
+        taskExecutions: () => taskExecutionTracker.listActive(),
+        teams: () => teamRepository.listActive(),
+        taskTitles: async (owners) => {
+          const titles = new Map<string, string>();
+          for (const owner of owners) {
+            if (titles.has(owner.taskId)) continue;
+            try {
+              const target = await resolveContextTarget(
+                owner.projectId !== null
+                  ? { projectId: owner.projectId }
+                  : { workspacePath: owner.workspacePath! },
+              );
+              titles.set(owner.taskId, (await context.getTask(target, owner.taskId)).title);
+            } catch {
+              // A task removed meanwhile keeps a generic title.
+            }
+          }
+          return titles;
+        },
+        gitOperations: () => gitOperations.list(),
+        redact: redactCredentials,
+        now: () => clock.now(),
+      }),
+    cancelPreCommitStep: (runId) => manualStepRuns.get(runId)?.abort(),
+    runPreCommitStep: async (input) => {
+      const { runId, projectId, step } = parseInput(RunPreCommitStepSchema, input);
+      if (preCommitRunner === undefined) {
+        throw new AtlasError(
+          'VALIDATION_FAILED',
+          'Commit checks run only in the ATLAS desktop app.',
+        );
+      }
+      const project = await projects.getDetails(projectId);
+      if (project.availability.status !== 'available') {
+        throw new AtlasError('PROJECT_PATH_UNAVAILABLE');
+      }
+      const shell = commitEnvironment
+        ? await commitEnvironment(project.project.workspacePath)
+        : null;
+      const controller = new AbortController();
+      manualStepRuns.set(runId, controller);
+      let outcome: Awaited<ReturnType<PreCommitStepRunner['run']>>;
+      try {
+        outcome = await preCommitRunner.run(step, {
+          cwd: project.project.workspacePath,
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout((step.timeoutSeconds + step.readyAfterSeconds + 30) * 1000),
+          ]),
+          env: shell?.env,
+        });
+      } finally {
+        manualStepRuns.delete(runId);
+      }
+      logger.info('Commit check run by hand', {
+        projectId,
+        status: outcome.status,
+        durationMs: outcome.durationMs,
+      });
+      return {
+        status: outcome.status,
+        exitCode: outcome.exitCode,
+        detail: outcome.detail,
+        output: redactCredentials(outcome.output).slice(-4000),
+        durationMs: outcome.durationMs,
+      };
+    },
     gitCommitChecks: async (repositoryRoot, projectId) => {
       const candidates = await repositoryProjects(repositoryRoot);
       const project =

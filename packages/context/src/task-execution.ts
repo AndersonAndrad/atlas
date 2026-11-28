@@ -93,6 +93,11 @@ export class TaskExecutionTracker {
     return this.options.store.listForTask(taskId, TASK_EXECUTION_HISTORY_LIMIT);
   }
 
+  /** Launching or running executions (processes overview, PLAN-068). */
+  listActive(): Promise<TaskExecution[]> {
+    return this.options.store.listActive();
+  }
+
   async activeForTerminal(terminalId: string): Promise<TaskExecution | null> {
     return (
       (await this.options.store.listActive()).find((item) => item.terminalId === terminalId) ?? null

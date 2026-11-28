@@ -58,6 +58,7 @@ import {
   type CommitSubmission,
 } from '../format';
 import { useGitOperations } from '../hooks/useGit';
+import { clearCommitDraft, commitDraft, saveCommitDraft } from '../state/commit-drafts';
 import { ChangeCode, LineStats } from './ChangesList';
 import { OperationResult } from './OperationsPanel';
 
@@ -121,9 +122,20 @@ export function CommitDialog({
     () => !tree.files.some((file) => file.staged !== null),
   );
   // Concluding a merge starts from Git's prepared merge message, as `git commit` does.
-  const [message, setMessage] = useState(
-    () => initialMessage ?? (tree.inProgress === 'merge' ? (tree.mergeMessage ?? '') : ''),
+  // A message typed earlier and not committed comes back (PLAN-068).
+  const [message, setMessageState] = useState(
+    () =>
+      initialMessage ??
+      commitDraft(tree.repositoryRoot) ??
+      (tree.inProgress === 'merge' ? (tree.mergeMessage ?? '') : ''),
   );
+  const setMessage = (next: string) => {
+    setMessageState(next);
+    saveCommitDraft(tree.repositoryRoot, next);
+  };
+  // `git commit --amend --no-edit` (PLAN-068): the selection joins the last commit.
+  const [amend, setAmend] = useState(false);
+  const [confirmPushed, setConfirmPushed] = useState(false);
   const [suggestion, setSuggestion] = useState<GitCommitSuggestion | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; indexChanged: boolean } | null>(null);
@@ -243,6 +255,9 @@ export function CommitDialog({
     ]),
   );
 
+  const lastCommit = context?.lastCommit ?? null;
+  const amendAvailable = lastCommit !== null && snapshot.inProgress === null;
+  const amending = amend && amendAvailable;
   const hasMessage = message.trim() !== '';
   // Git's default merge message concludes a merge even when Conventional Commits are enforced.
   const mergeCommit = snapshot.inProgress === 'merge' && /^Merge /.test(message.trimStart());
@@ -270,9 +285,25 @@ export function CommitDialog({
     !stale &&
     !snapshot.stagedTruncated &&
     !conflicts &&
-    validation.valid &&
+    (amending ? !lastCommit!.pushed || confirmPushed : validation.valid) &&
     (included.length > 0 || snapshot.inProgress === 'merge') &&
     result === null;
+  const allIncluded = visible.length > 0 && files.every((file) => choice(file).included);
+  /** Includes every changed and new file at once (PLAN-068); unstaged files will be staged. */
+  const includeAll = (include: boolean) => {
+    if (include) setShowUnstaged(true);
+    setChoices((current) => {
+      const next = new Map(current);
+      for (const file of files) {
+        next.set(file.path, {
+          ...(current.get(file.path) ?? { included: false, withUnstaged: false }),
+          included: include,
+          withUnstaged: include && isPartiallyStaged(file),
+        });
+      }
+      return next;
+    });
+  };
 
   const reviewAgain = () => {
     setSnapshot(tree);
@@ -295,7 +326,9 @@ export function CommitDialog({
       const request = unwrap(
         api().git.commit({
           repositoryRoot: snapshot.repositoryRoot,
-          message,
+          message: amending ? '' : message,
+          amend: amending,
+          confirmAmendPushed: amending && confirmPushed,
           stage: toStage.map((file) => file.path),
           unstage: toUnstage.map((file) => file.path),
           expectedFingerprint: snapshot.indexFingerprint,
@@ -308,6 +341,8 @@ export function CommitDialog({
       );
       const first = await Promise.race([request, started]);
       if (first === 'started') {
+        // A failed commit hands its message back for a retry.
+        if (!amending) clearCommitDraft(snapshot.repositoryRoot);
         onStarted(request, message);
         return;
       }
@@ -472,16 +507,30 @@ export function CommitDialog({
               </span>
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id={`${id}-show-unstaged`}
-              checked={showUnstaged}
-              onCheckedChange={(checked) => setShowUnstaged(checked === true)}
-              disabled={committed}
-            />
-            <Label htmlFor={`${id}-show-unstaged`} className="font-normal">
-              Include unstaged changes
-            </Label>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span className="flex items-center gap-2">
+              <Checkbox
+                id={`${id}-include-all`}
+                checked={allIncluded}
+                onCheckedChange={(checked) => includeAll(checked === true)}
+                disabled={committed || files.length === 0}
+                data-testid="commit-include-all"
+              />
+              <Label htmlFor={`${id}-include-all`} className="font-normal">
+                Include all ({files.length})
+              </Label>
+            </span>
+            <span className="flex items-center gap-2">
+              <Checkbox
+                id={`${id}-show-unstaged`}
+                checked={showUnstaged}
+                onCheckedChange={(checked) => setShowUnstaged(checked === true)}
+                disabled={committed}
+              />
+              <Label htmlFor={`${id}-show-unstaged`} className="font-normal">
+                Include unstaged changes
+              </Label>
+            </span>
           </div>
           <ul
             className="max-h-56 min-w-0 overflow-y-auto rounded-md border p-1"
@@ -609,8 +658,8 @@ export function CommitDialog({
             rows={4}
             className="font-mono text-sm"
             placeholder="feat(scope): describe the change"
-            disabled={committed}
-            aria-invalid={hasMessage && !validation.valid ? true : undefined}
+            disabled={committed || amending}
+            aria-invalid={hasMessage && !validation.valid && !amending ? true : undefined}
             aria-describedby={`${id}-message-help`}
             onChange={(event) => setMessage(event.target.value)}
           />
@@ -679,6 +728,47 @@ export function CommitDialog({
             </Button>
           </div>
         </section>
+
+        {amendAvailable && !committed && (
+          <section
+            className="flex flex-col gap-2 rounded-md border p-3"
+            aria-label="Amend"
+            data-testid="commit-amend"
+          >
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id={`${id}-amend`}
+                checked={amend}
+                onCheckedChange={(checked) => {
+                  setAmend(checked === true);
+                  setConfirmPushed(false);
+                }}
+              />
+              <Label htmlFor={`${id}-amend`} className="font-normal">
+                Amend the last commit, keeping its message (<code>--amend --no-edit</code>)
+              </Label>
+            </div>
+            {amend && (
+              <p className="text-muted-foreground truncate text-xs" title={lastCommit!.subject}>
+                The selected changes join “{lastCommit!.subject}”.
+              </p>
+            )}
+            {amend && lastCommit!.pushed && (
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id={`${id}-amend-pushed`}
+                  checked={confirmPushed}
+                  onCheckedChange={(checked) => setConfirmPushed(checked === true)}
+                  className="mt-0.5"
+                />
+                <Label htmlFor={`${id}-amend-pushed`} className="text-warning font-normal">
+                  The upstream already has this commit. Amending rewrites it and the next push will
+                  be refused (ATLAS never force pushes). Amend anyway.
+                </Label>
+              </div>
+            )}
+          </section>
+        )}
 
         {context !== null && context.projects.length > 1 && !committed && (
           <div className="flex flex-col gap-1">
@@ -835,18 +925,22 @@ export function CommitDialog({
                 disabled={
                   !canCommit ||
                   !destinationReady ||
-                  (remotes !== null && remotes.length === 0 && needsDestination)
+                  (remotes !== null && remotes.length === 0 && needsDestination) ||
+                  // A rewritten pushed commit cannot be pushed without force (PLAN-068 R1).
+                  (amending && lastCommit!.pushed)
                 }
                 onClick={() => void submit(true)}
               >
-                Commit &amp; Push
+                {amending ? 'Amend & Push' : 'Commit & Push'}
               </Button>
               <Button disabled={!canCommit} onClick={() => void submit(false)}>
                 {busy
                   ? live?.steps?.some((step) => step.status === 'running')
                     ? 'Running checks…'
                     : 'Committing…'
-                  : 'Commit'}
+                  : amending
+                    ? 'Amend'
+                    : 'Commit'}
               </Button>
             </>
           )}

@@ -445,24 +445,37 @@ export const GitSetUpstreamSchema = z.strictObject({
 });
 export type GitSetUpstream = z.infer<typeof GitSetUpstreamSchema>;
 
-export const GitCommitInputSchema = z.strictObject({
-  repositoryRoot: GitRepositoryRootSchema,
-  message: GitCommitMessageSchema,
-  /** Paths whose working tree changes the user explicitly chose to include. */
-  stage: GitPathListSchema,
-  /** Staged paths the user excluded from this commit. */
-  unstage: GitPathListSchema,
-  expectedFingerprint: GitIndexFingerprintSchema,
-  push: z.boolean(),
-  /** Required to push a branch without upstream. */
-  setUpstream: GitSetUpstreamSchema.optional(),
-  /**
-   * Project whose commit settings apply when several registered projects share the
-   * repository. The Engine reads the settings itself; the request never carries commands.
-   */
-  projectId: z.uuid().optional(),
-});
-export type GitCommitInput = z.infer<typeof GitCommitInputSchema>;
+export const GitCommitInputSchema = z
+  .strictObject({
+    repositoryRoot: GitRepositoryRootSchema,
+    /** Ignored when amending: `--no-edit` keeps the last commit's message. */
+    message: z.string().max(65_536),
+    /** Paths whose working tree changes the user explicitly chose to include. */
+    stage: GitPathListSchema,
+    /** Staged paths the user excluded from this commit. */
+    unstage: GitPathListSchema,
+    expectedFingerprint: GitIndexFingerprintSchema,
+    push: z.boolean(),
+    /** Required to push a branch without upstream. */
+    setUpstream: GitSetUpstreamSchema.optional(),
+    /**
+     * Project whose commit settings apply when several registered projects share the
+     * repository. The Engine reads the settings itself; the request never carries commands.
+     */
+    projectId: z.uuid().optional(),
+    /** `git commit --amend --no-edit` (PLAN-068): the selection joins the last commit. */
+    amend: z.boolean().default(false),
+    /**
+     * The user confirmed amending a commit the upstream already has; pushing it afterwards
+     * needs a force push, which ATLAS never does.
+     */
+    confirmAmendPushed: z.boolean().default(false),
+  })
+  .refine((input) => input.amend || input.message.length > 0, {
+    message: 'Enter a commit message.',
+    path: ['message'],
+  });
+export type GitCommitInput = z.input<typeof GitCommitInputSchema>;
 
 export const GitPushInputSchema = z.strictObject({
   repositoryRoot: GitRepositoryRootSchema,
@@ -670,6 +683,27 @@ export interface GitCommitContext {
      */
     settingsInvalid?: boolean;
   }[];
+  /** The commit an amend would change (PLAN-068); null without commits. */
+  lastCommit?: { subject: string; pushed: boolean } | null;
+}
+
+/** A commit check run by hand from the settings, before saving (PLAN-068). */
+export const RunPreCommitStepSchema = z.strictObject({
+  /** Chosen by the window, to cancel this run. */
+  runId: z.uuid(),
+  projectId: z.uuid(),
+  step: PreCommitStepSchema,
+});
+export type RunPreCommitStepInput = z.infer<typeof RunPreCommitStepSchema>;
+
+export interface PreCommitStepRun {
+  status: 'passed' | 'failed' | 'cancelled';
+  exitCode: number | null;
+  /** Short reason, e.g. "exited with code 1". */
+  detail: string;
+  /** The end of the output, credentials masked. */
+  output: string;
+  durationMs: number;
 }
 
 // ---------------------------------------------------------------------------

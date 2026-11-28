@@ -258,3 +258,26 @@ test('keeps the toolbar usable in a narrow window', async ({ atlas }) => {
   await page.getByTestId('toolbar-new').click();
   await expect(page.getByTestId('toolbar-new-menu')).toBeInViewport();
 });
+
+test('opens processes from the left and switches projects in a central window (PLAN-068)', async ({
+  atlas,
+}) => {
+  for (const name of ['north', 'south']) atlas.cli('project', 'add', atlas.workspace(name));
+  const { page } = await atlas.launch();
+
+  await page.getByTestId('processes-button').click();
+  const drawer = page.getByTestId('processes-drawer');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole('heading', { name: /Terminals/ })).toBeVisible();
+  await expect(drawer.getByRole('heading', { name: /Background jobs/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+
+  await page.getByTestId('toolbar-project').click();
+  const window = page.getByRole('dialog');
+  await expect(window.getByTestId('toolbar-project-search')).toBeFocused();
+  await window.getByTestId('toolbar-project-search').fill('sou');
+  await expect(window.getByTestId('toolbar-project-option')).toHaveText(['south']);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('toolbar-project-name')).toHaveText('south');
+});

@@ -129,6 +129,8 @@ const api: AtlasApi = {
     getPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.gitGetPreferences),
     setPreferences: (input) => ipcRenderer.invoke(IPC_CHANNELS.gitSetPreferences, input),
     commitContext: (root) => ipcRenderer.invoke(IPC_CHANNELS.gitCommitContext, root),
+    runPreCommitStep: (input) => ipcRenderer.invoke(IPC_CHANNELS.gitRunPreCommitStep, input),
+    cancelPreCommitStep: (runId) => ipcRenderer.invoke(IPC_CHANNELS.gitCancelPreCommitStep, runId),
     mergePreview: (input) => ipcRenderer.invoke(IPC_CHANNELS.gitMergePreview, input),
     merge: (input) => ipcRenderer.invoke(IPC_CHANNELS.gitMerge, input),
     abortMerge: (root) => ipcRenderer.invoke(IPC_CHANNELS.gitAbortMerge, root),
@@ -439,6 +441,9 @@ const api: AtlasApi = {
       ipcRenderer.invoke(IPC_CHANNELS.aiCancelTeamExecution, target, id),
     reviewTeamExecution: (target, id) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiReviewTeamExecution, target, id),
+  },
+  processes: {
+    overview: () => ipcRenderer.invoke(IPC_CHANNELS.processesOverview),
   },
   teamRequests: {
     options: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.teamRequestsOptions, { projectId }),

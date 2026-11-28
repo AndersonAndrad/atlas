@@ -14,6 +14,7 @@ import {
   type TeamRequest,
   type TeamRequestOptions,
 } from './team-request.js';
+import type { ProcessOverview } from './processes.js';
 import {
   ListWorktreesSchema,
   MergeWorktreeSchema,
@@ -70,6 +71,7 @@ import {
 import { TerminalWorkspaceKeySchema, type TerminalWorkspaceLayout } from './terminal-layout.js';
 import {
   GitCommitInputSchema,
+  RunPreCommitStepSchema,
   GitCreateBranchInputSchema,
   GitDiffInputSchema,
   GitFetchInputSchema,
@@ -89,6 +91,7 @@ import {
   type GitBranchList,
   type GitCommitContext,
   type GitCommitResult,
+  type PreCommitStepRun,
   type GitCommitSuggestion,
   type GitFileDiff,
   type GitCherryPickPreview,
@@ -459,6 +462,10 @@ export const ENGINE_METHOD_PARAMS = {
   'git.stage': z.tuple([GitPathsInputSchema]),
   'git.unstage': z.tuple([GitPathsInputSchema]),
   'git.commit': z.tuple([GitCommitInputSchema]),
+  'git.runPreCommitStep': z.tuple([RunPreCommitStepSchema]),
+  'git.cancelPreCommitStep': z.tuple([z.uuid()]),
+  // Everything running now (PLAN-068); desktop only.
+  'processes.overview': z.tuple([]),
   'git.push': z.tuple([GitPushInputSchema]),
   'git.pull': z.tuple([GitPullInputSchema]),
   'git.pullInfo': z.tuple([GitRepositoryRootSchema]),
@@ -848,6 +855,9 @@ export interface EngineMethodResults {
   'git.stage': GitOperation;
   'git.unstage': GitOperation;
   'git.commit': GitCommitResult;
+  'git.runPreCommitStep': PreCommitStepRun;
+  'git.cancelPreCommitStep': null;
+  'processes.overview': ProcessOverview;
   'git.push': GitOperation;
   'git.pull': GitOperation;
   'git.pullInfo': GitPullInfo;

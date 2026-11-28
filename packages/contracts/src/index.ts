@@ -26,3 +26,4 @@ export * from './audit.js';
 export * from './team.js';
 export * from './team-request.js';
 export * from './worktree.js';
+export * from './processes.js';

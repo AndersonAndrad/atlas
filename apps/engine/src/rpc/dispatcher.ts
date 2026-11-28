@@ -306,6 +306,12 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
     'git.skipCherryPick': async ([root]: [string]) => gitService.skipCherryPick(await repo(root)),
     'git.abortCherryPick': async ([root]: [string]) => gitService.abortCherryPick(await repo(root)),
     'git.commitContext': async ([root]: [string]) => engine.gitCommitContext(await repo(root)),
+    'git.runPreCommitStep': ([input]: [unknown]) => engine.runPreCommitStep(input),
+    'git.cancelPreCommitStep': ([runId]: [string]) => {
+      engine.cancelPreCommitStep(runId);
+      return null;
+    },
+    'processes.overview': () => engine.processOverview(),
     'git.getProjectSettings': async ([projectId]: [string]) => {
       await projects.getDetails(projectId);
       const { settings, invalid } = await engine.projectGitSettings.read(projectId);

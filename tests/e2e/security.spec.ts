@@ -55,6 +55,7 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
       'notes',
       'notifications',
       'preflight',
+      'processes',
       'projectFiles',
       'projects',
       'quickCommands',
