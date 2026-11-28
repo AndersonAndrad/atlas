@@ -174,6 +174,13 @@ describe('AppBuildService (PLAN-069)', () => {
   let notifications: CreateNotificationInput[];
   let jobs: unknown[];
   let located: boolean;
+  let onPath: string | null;
+  let registered: { id: string; name: string; workspacePath: string; available: boolean }[];
+  let cwds: string[];
+  let files: string[];
+  let nowMs: number;
+  let clockStep: number;
+  let workFolder: string;
   let service: AppBuildService;
   let timers: (() => void)[];
   const ok = (value: unknown): EasCliResult => ({
@@ -201,15 +208,27 @@ describe('AppBuildService (PLAN-069)', () => {
     notifications = [];
     jobs = [];
     located = true;
+    onPath = null;
+    registered = [{ id: PROJECT, name: 'do-for-me', workspacePath: project, available: true }];
+    cwds = [];
+    files = [];
+    nowMs = Date.parse('2026-11-28T11:00:00.000Z');
+    clockStep = 0;
+    workFolder = path.join(temp.dir, 'data', 'eas');
     timers = [];
     service = new AppBuildService({
       store,
       project: async (id) =>
         id === PROJECT ? { id, name: 'do-for-me', workspacePath: project, available: true } : null,
+      projects: async () => registered,
+      workFolder,
       cli: {
         locate: async () => (located ? { file: '/bin/eas', location: 'project' } : null),
-        run: async (_file, args) => {
+        locateOnPath: async () => onPath,
+        run: async (file, args, options) => {
           calls.push([...args]);
+          files.push(file);
+          cwds.push(options.cwd);
           return (
             answers.get(args[0]!) ?? {
               exitCode: 1,
@@ -237,11 +256,34 @@ describe('AppBuildService (PLAN-069)', () => {
         },
         clearTimeout: () => undefined,
       },
-      clock: { now: () => new Date('2026-11-28T11:00:00.000Z') },
+      clock: {
+        now: () => {
+          const now = new Date(nowMs);
+          nowMs += clockStep;
+          return now;
+        },
+      },
       logger: noopLogger,
     });
   });
   afterEach(() => temp.cleanup());
+
+  const cliAnswers = () => {
+    answers.set('--version', {
+      exitCode: 0,
+      stdout: 'eas-cli/16.3.1 darwin',
+      stderr: '',
+      timedOut: false,
+    });
+    answers.set('whoami', { exitCode: 0, stdout: 'wiiascend\n', stderr: '', timedOut: false });
+  };
+  const addProject = (id: string, name: string, available = true) => {
+    const folder = path.join(temp.dir, name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'eas.json'), JSON.stringify({ build: { preview: {} } }));
+    registered.push({ id, name, workspacePath: folder, available });
+    return folder;
+  };
 
   it('finds Expo apps with their profiles, and explains a missing CLI', async () => {
     answers.set('--version', {
@@ -267,9 +309,11 @@ describe('AppBuildService (PLAN-069)', () => {
       reason: null,
     });
     expect(overview.account).toBe('wiiascend');
+    expect(overview.accountState).toBe('LOGGED_IN');
     located = false;
     const missing = await service.overview({ projectId: PROJECT });
     expect(missing.cli.available).toBe(false);
+    expect(missing.accountState).toBe('UNKNOWN');
     expect(missing.cli.reason).toContain('--save-exact eas-cli@<version>');
   });
 
@@ -453,5 +497,167 @@ describe('AppBuildService (PLAN-069)', () => {
       versionChecked: false,
       updatedBy: 'ana',
     });
+  });
+
+  it('reports the account and the apps of every registered project (PLAN-070)', async () => {
+    cliAnswers();
+    onPath = '/usr/local/bin/eas';
+    addProject('00000000-0000-4000-8000-0000000000a2', 'alpha');
+    registered.push({
+      id: '00000000-0000-4000-8000-0000000000a3',
+      name: 'gone',
+      workspacePath: path.join(temp.dir, 'missing'),
+      available: false,
+    });
+    const overview = await service.accountOverview();
+    expect(overview.apps).toEqual([
+      {
+        projectId: '00000000-0000-4000-8000-0000000000a2',
+        projectName: 'alpha',
+        appDir: '',
+        name: 'alpha',
+        profiles: ['preview'],
+      },
+      {
+        projectId: PROJECT,
+        projectName: 'do-for-me',
+        appDir: 'apps/mobile',
+        name: 'Do For Me',
+        profiles: ['preview', 'production'],
+      },
+    ]);
+    expect(overview.skippedProjects).toEqual([
+      {
+        projectId: '00000000-0000-4000-8000-0000000000a3',
+        projectName: 'gone',
+        reason: 'unavailable',
+      },
+    ]);
+    expect(overview.cli).toEqual({
+      available: true,
+      location: 'path',
+      version: '16.3.1',
+      reason: null,
+    });
+    expect(overview).toMatchObject({
+      account: 'wiiascend',
+      accountState: 'LOGGED_IN',
+      hasToken: false,
+      truncated: false,
+    });
+    // eas runs in the folder owned by ATLAS, never in a project folder.
+    expect(files.every((file) => file === '/usr/local/bin/eas')).toBe(true);
+    expect(new Set(cwds)).toEqual(new Set([workFolder]));
+    expect(existsSync(workFolder)).toBe(true);
+  });
+
+  it('falls back to a project eas, and lists apps even without a CLI (PLAN-070)', async () => {
+    cliAnswers();
+    expect((await service.accountOverview()).cli.location).toBe('project');
+    located = false;
+    calls = [];
+    const missing = await service.accountOverview();
+    expect(missing.cli).toMatchObject({ available: false, location: null });
+    expect(missing.cli.reason).toContain('--save-exact eas-cli@<version>');
+    expect(missing.accountState).toBe('UNKNOWN');
+    expect(missing.apps.map((app) => app.appDir)).toEqual(['apps/mobile']);
+    expect(calls).toEqual([]);
+  });
+
+  it('tells no login from an unknown answer, and caches the answer (PLAN-070)', async () => {
+    onPath = '/usr/local/bin/eas';
+    answers.set('whoami', { exitCode: 1, stdout: 'Not logged in\n', stderr: '', timedOut: false });
+    expect(await service.accountOverview()).toMatchObject({
+      account: null,
+      accountState: 'NOT_LOGGED_IN',
+    });
+    answers.set('whoami', { exitCode: 0, stdout: 'wiiascend\n', stderr: '', timedOut: false });
+    // Answers are cached for a minute, as before.
+    expect((await service.accountOverview()).accountState).toBe('NOT_LOGGED_IN');
+
+    onPath = '/opt/eas';
+    answers.set('whoami', { exitCode: null, stdout: '', stderr: '', timedOut: true });
+    expect(await service.accountOverview()).toMatchObject({
+      account: null,
+      accountState: 'UNKNOWN',
+    });
+    calls = [];
+    expect((await service.accountOverview()).accountState).toBe('UNKNOWN');
+    // A hanging CLI is not run again within the minute.
+    expect(calls.filter((args) => args[0] === 'whoami')).toEqual([]);
+  });
+
+  it('skips a project whose scan passes its deadline (PLAN-070)', async () => {
+    clockStep = 6_000;
+    const overview = await service.accountOverview();
+    expect(overview.apps).toEqual([]);
+    expect(overview.skippedProjects).toEqual([
+      { projectId: PROJECT, projectName: 'do-for-me', reason: 'timed-out' },
+    ]);
+  });
+
+  it('returns at most 200 apps and says so (PLAN-070)', async () => {
+    for (let index = 0; index < 201; index++) {
+      const folder = path.join(project, 'apps', `app-${String(index).padStart(3, '0')}`);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, 'eas.json'), '{}');
+    }
+    const overview = await service.accountOverview();
+    expect(overview.apps).toHaveLength(200);
+    expect(overview.truncated).toBe(true);
+    expect(overview.apps[0]!.appDir).toBe('apps/app-000');
+  });
+
+  it('keeps reading other projects past a non-Expo or unreadable one (PLAN-074)', async () => {
+    cliAnswers();
+    const plain = path.join(temp.dir, 'plain');
+    mkdirSync(plain, { recursive: true });
+    writeFileSync(path.join(plain, 'package.json'), '{}');
+    registered.push({
+      id: '00000000-0000-4000-8000-0000000000b1',
+      name: 'plain',
+      workspacePath: plain,
+      available: true,
+    });
+    // Registered as available, but the path is a file: nothing can be listed in it.
+    const file = path.join(temp.dir, 'not-a-folder');
+    writeFileSync(file, 'x');
+    registered.push({
+      id: '00000000-0000-4000-8000-0000000000b2',
+      name: 'broken',
+      workspacePath: file,
+      available: true,
+    });
+    addProject('00000000-0000-4000-8000-0000000000b3', 'beta');
+
+    const overview = await service.accountOverview();
+    expect(overview.apps.map((app) => [app.projectName, app.appDir])).toEqual([
+      ['beta', ''],
+      ['do-for-me', 'apps/mobile'],
+    ]);
+    // A project without eas.json is not an error; an unreadable folder just has no apps.
+    expect(overview.skippedProjects).toEqual([]);
+    expect(overview).toMatchObject({ accountState: 'LOGGED_IN', truncated: false });
+  });
+
+  it('reports no login through a project eas when none is on the PATH (PLAN-074)', async () => {
+    answers.set('--version', {
+      exitCode: 0,
+      stdout: 'eas-cli/16.3.1 darwin',
+      stderr: '',
+      timedOut: false,
+    });
+    answers.set('whoami', {
+      exitCode: 1,
+      stdout: '',
+      stderr: 'Not logged in. Run eas login.\n',
+      timedOut: false,
+    });
+    const overview = await service.accountOverview();
+    expect(overview.cli).toMatchObject({ available: true, location: 'project' });
+    expect(overview).toMatchObject({ account: null, accountState: 'NOT_LOGGED_IN' });
+    // The apps are still listed so the user sees what to log in for.
+    expect(overview.apps.map((app) => app.appDir)).toEqual(['apps/mobile']);
+    expect(new Set(cwds)).toEqual(new Set([workFolder]));
   });
 });

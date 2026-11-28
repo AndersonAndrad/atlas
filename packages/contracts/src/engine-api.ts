@@ -23,6 +23,7 @@ import {
   StartAppBuildSchema,
   type AppBuild,
   type AppBuildDownload,
+  type AppBuildsAccountOverview,
   type AppBuildsOverview,
 } from './app-builds.js';
 import {
@@ -478,6 +479,7 @@ export const ENGINE_METHOD_PARAMS = {
   'processes.overview': z.tuple([]),
   // App Builds (PLAN-069); desktop only. `download` takes a path chosen in the main process.
   'appBuilds.overview': z.tuple([AppBuildsOverviewSchema]),
+  'appBuilds.accountOverview': z.tuple([]),
   'appBuilds.list': z.tuple([ListAppBuildsSchema]),
   'appBuilds.start': z.tuple([StartAppBuildSchema]),
   'appBuilds.refresh': z.tuple([AppBuildIdSchema]),
@@ -878,6 +880,7 @@ export interface EngineMethodResults {
   'git.cancelPreCommitStep': null;
   'processes.overview': ProcessOverview;
   'appBuilds.overview': AppBuildsOverview;
+  'appBuilds.accountOverview': AppBuildsAccountOverview;
   'appBuilds.list': AppBuild[];
   'appBuilds.start': BackgroundJob;
   'appBuilds.refresh': AppBuild;

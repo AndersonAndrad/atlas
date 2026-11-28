@@ -1,4 +1,11 @@
-import type { AppBuild, AppBuildStatus } from '@atlas/contracts';
+import type {
+  AccountExpoApp,
+  AppBuild,
+  AppBuildStatus,
+  AppBuildsAccountOverview,
+  AppBuildsSkippedProject,
+  ExpoApp,
+} from '@atlas/contracts';
 
 export const STATUS_LABELS: Record<AppBuildStatus, string> = {
   NEW: 'New',
@@ -45,3 +52,56 @@ export const validated = (build: AppBuild) =>
   build.validation.installed &&
   build.validation.tested &&
   build.validation.versionChecked;
+
+/** Identifies an app across projects: two projects may both have an app in "apps/mobile". */
+export const appKey = (app: Pick<ExpoApp, 'projectId' | 'appDir'>) =>
+  `${app.projectId}:${app.appDir}`;
+
+export interface AppGroup {
+  projectId: string;
+  projectName: string;
+  apps: AccountExpoApp[];
+}
+
+/** Groups the account apps by project, keeping the order the Engine sent. */
+export function groupAppsByProject(apps: readonly AccountExpoApp[]): AppGroup[] {
+  const groups: AppGroup[] = [];
+  for (const app of apps) {
+    const last = groups.at(-1);
+    if (last?.projectId === app.projectId) last.apps.push(app);
+    else groups.push({ projectId: app.projectId, projectName: app.projectName, apps: [app] });
+  }
+  return groups;
+}
+
+/**
+ * The app to show: the current one when it is still listed, otherwise the first app of the
+ * preferred project (the one selected in ATLAS), otherwise the first app.
+ */
+export function pickApp(
+  apps: readonly AccountExpoApp[],
+  currentKey: string | null,
+  preferredProjectId: string | null,
+): string | null {
+  if (currentKey !== null && apps.some((app) => appKey(app) === currentKey)) return currentKey;
+  const preferred = apps.find((app) => app.projectId === preferredProjectId) ?? apps[0];
+  return preferred === undefined ? null : appKey(preferred);
+}
+
+/** e.g. "web (unavailable), api (timed out)". */
+export function skippedProjectsLabel(skipped: readonly AppBuildsSkippedProject[]): string {
+  return skipped
+    .map(
+      (item) =>
+        `${item.projectName} (${item.reason === 'timed-out' ? 'timed out' : 'unavailable'})`,
+    )
+    .join(', ');
+}
+
+/** e.g. "logged in as wiiascend"; never claims a login the CLI did not confirm. */
+export function accountLabel(overview: Pick<AppBuildsAccountOverview, 'account' | 'accountState'>) {
+  if (overview.accountState === 'LOGGED_IN' && overview.account !== null)
+    return `logged in as ${overview.account}`;
+  if (overview.accountState === 'NOT_LOGGED_IN') return 'not logged in';
+  return 'account unknown';
+}

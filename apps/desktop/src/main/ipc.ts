@@ -74,6 +74,7 @@ import {
   EXPO_TOKEN_CREDENTIAL_ID,
   ExpoTokenSchema,
   ListAppBuildsSchema,
+  AppBuildsOverviewSchema,
   SetAppBuildValidationSchema,
   StartAppBuildSchema,
   SaveHostingCredentialSchema,
@@ -987,7 +988,9 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
   gitCall(IPC_CHANNELS.processesOverview, NoArgs, 'processes.overview');
   // App Builds (PLAN-069). The download path comes from the native save dialog here, never
   // from the window; the EXPO_TOKEN is encrypted by the vault and handed to the Engine.
-  gitCall(IPC_CHANNELS.appBuildsOverview, z.tuple([ProjectIdSchema]), 'appBuilds.overview');
+  // The same schema the Engine parses (PLAN-070): the input is forwarded unchanged.
+  gitCall(IPC_CHANNELS.appBuildsOverview, z.tuple([AppBuildsOverviewSchema]), 'appBuilds.overview');
+  gitCall(IPC_CHANNELS.appBuildsAccountOverview, NoArgs, 'appBuilds.accountOverview');
   gitCall(IPC_CHANNELS.appBuildsList, z.tuple([ListAppBuildsSchema]), 'appBuilds.list');
   gitCall(IPC_CHANNELS.appBuildsStart, z.tuple([StartAppBuildSchema]), 'appBuilds.start');
   gitCall(IPC_CHANNELS.appBuildsRefresh, z.tuple([AppBuildIdSchema]), 'appBuilds.refresh');

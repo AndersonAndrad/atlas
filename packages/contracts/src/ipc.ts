@@ -106,7 +106,9 @@ import type { ProcessOverview } from './processes.js';
 import type {
   AppBuild,
   AppBuildDownload,
+  AppBuildsAccountOverview,
   AppBuildsOverview,
+  AppBuildsOverviewInput,
   ListAppBuildsInput,
   SetAppBuildValidationInput,
   StartAppBuildInput,
@@ -427,6 +429,7 @@ export const IPC_CHANNELS = {
   gitCancelPreCommitStep: 'atlas:git:cancel-pre-commit-step',
   processesOverview: 'atlas:processes:overview',
   appBuildsOverview: 'atlas:app-builds:overview',
+  appBuildsAccountOverview: 'atlas:app-builds:account-overview',
   appBuildsList: 'atlas:app-builds:list',
   appBuildsStart: 'atlas:app-builds:start',
   appBuildsRefresh: 'atlas:app-builds:refresh',
@@ -1386,7 +1389,9 @@ export interface AtlasApi {
    * `app-builds` events. The token goes in once and never comes back.
    */
   appBuilds: {
-    overview(projectId: string): Promise<IpcResult<AppBuildsOverview>>;
+    overview(input: AppBuildsOverviewInput): Promise<IpcResult<AppBuildsOverview>>;
+    /** The `eas` CLI, the logged-in account and the Expo apps of every registered project. */
+    accountOverview(): Promise<IpcResult<AppBuildsAccountOverview>>;
     list(input: ListAppBuildsInput): Promise<IpcResult<AppBuild[]>>;
     /** Queues the build as a job after the user confirmed (`confirm: true`). */
     start(input: StartAppBuildInput): Promise<IpcResult<BackgroundJob>>;

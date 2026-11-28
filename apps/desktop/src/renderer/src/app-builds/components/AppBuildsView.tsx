@@ -1,4 +1,9 @@
-import type { AppBuild, AppBuildsOverview } from '@atlas/contracts';
+import {
+  ACCOUNT_APPS_MAX,
+  type AccountExpoApp,
+  type AppBuild,
+  type AppBuildsAccountOverview,
+} from '@atlas/contracts';
 import {
   Download,
   ExternalLink,
@@ -8,7 +13,7 @@ import {
   RefreshCw,
   Smartphone,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
 import { relativeTime } from '@/components/git/git-format';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -28,7 +33,9 @@ import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -36,7 +43,18 @@ import { Textarea } from '@/components/ui/textarea';
 import type { useProjects } from '@/hooks/useProjects';
 import { cn } from '@/lib/utils';
 import { onTerminalLifecycle } from '@/terminal/state/terminal-events';
-import { STATUS_LABELS, artifactFileName, statusTone, validated, versionLabel } from '../format';
+import {
+  STATUS_LABELS,
+  accountLabel,
+  appKey,
+  artifactFileName,
+  groupAppsByProject,
+  pickApp,
+  skippedProjectsLabel,
+  statusTone,
+  validated,
+  versionLabel,
+} from '../format';
 import { QrCode } from './QrCode';
 
 function Checklist({ build, onSaved }: { build: AppBuild; onSaved: (build: AppBuild) => void }) {
@@ -294,84 +312,98 @@ function BuildCard({
 }
 
 /**
- * App Builds (PLAN-069): the EAS builds of a project's Expo apps, read through the local
- * `eas` CLI, to install and validate an APK before a store release.
+ * App Builds (PLAN-069, account-first since PLAN-073): the `eas` CLI and the Expo account
+ * first, then the Expo apps of every registered project. Builds are read and started per app,
+ * with that app's project, to install and validate an APK before a store release.
  */
 export function AppBuildsView({ projects }: { projects: ReturnType<typeof useProjects> }) {
-  const items = projects.items ?? [];
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const activeProject = projectId ?? projects.selected?.project.id ?? items[0]?.project.id ?? null;
-  const [overview, setOverview] = useState<AppBuildsOverview | null>(null);
-  const [appDir, setAppDir] = useState<string | null>(null);
+  const [overview, setOverview] = useState<AppBuildsAccountOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [builds, setBuilds] = useState<AppBuild[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [buildsError, setBuildsError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [tokenOpen, setTokenOpen] = useState(false);
-  const app = overview?.apps.find((item) => item.appDir === appDir) ?? overview?.apps[0] ?? null;
+  // The app the user picked; until then (or once it disappears), the first app of the project
+  // open in ATLAS, otherwise the first app.
+  const activeKey =
+    overview === null
+      ? null
+      : pickApp(overview.apps, selectedKey, projects.selected?.project.id ?? null);
+  const app = overview?.apps.find((item) => appKey(item) === activeKey) ?? null;
+  const groups = useMemo(() => groupAppsByProject(overview?.apps ?? []), [overview]);
+  // Only the newest request of each kind may change the screen.
+  const overviewRequest = useRef(0);
+  const buildsRequest = useRef(0);
 
-  const loadOverview = useCallback(async (project: string) => {
-    setError(null);
+  const loadOverview = useCallback(async () => {
+    const request = ++overviewRequest.current;
+    setOverviewLoading(true);
+    setOverviewError(null);
     try {
-      const next = await unwrap(api().appBuilds.overview(project));
+      const next = await unwrap(api().appBuilds.accountOverview());
+      if (request !== overviewRequest.current) return;
       setOverview(next);
-      setAppDir((current) =>
-        next.apps.some((item) => item.appDir === current)
-          ? current
-          : (next.apps[0]?.appDir ?? null),
-      );
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (request === overviewRequest.current) setOverviewError(errorMessage(caught));
+    } finally {
+      if (request === overviewRequest.current) setOverviewLoading(false);
     }
   }, []);
 
-  const loadBuilds = useCallback(
-    async (refresh: boolean) => {
-      if (activeProject === null || app === null) return;
-      setLoading(refresh);
-      try {
-        setBuilds(
-          await unwrap(
-            api().appBuilds.list({ projectId: activeProject, appDir: app.appDir, refresh }),
-          ),
-        );
-        setError(null);
-      } catch (caught) {
-        setError(errorMessage(caught));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [activeProject, app],
-  );
+  const loadBuilds = useCallback(async (target: AccountExpoApp, refresh: boolean) => {
+    const request = ++buildsRequest.current;
+    setLoading(refresh);
+    try {
+      const next = await unwrap(
+        api().appBuilds.list({ projectId: target.projectId, appDir: target.appDir, refresh }),
+      );
+      if (request !== buildsRequest.current) return;
+      setBuilds(next);
+      setBuildsError(null);
+    } catch (caught) {
+      if (request === buildsRequest.current) setBuildsError(errorMessage(caught));
+    } finally {
+      if (request === buildsRequest.current) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (activeProject === null) return;
-    const timer = setTimeout(() => void loadOverview(activeProject), 0);
+    const timer = setTimeout(() => void loadOverview(), 0);
     return () => clearTimeout(timer);
-  }, [activeProject, loadOverview]);
+  }, [loadOverview]);
 
-  // Stored builds first, then what EAS says now.
-  const appKey = app === null ? null : `${app.projectId}:${app.appDir}`;
+  // Stored builds first, then what EAS says now; a previous app's list never stays on screen.
   const cliReady = overview?.cli.available === true;
   useEffect(() => {
-    if (appKey === null) return;
+    if (app === null) return;
+    let cancelled = false;
     const timer = setTimeout(() => {
-      void loadBuilds(false).then(() => (cliReady ? loadBuilds(true) : undefined));
+      setBuilds([]);
+      setExpanded(null);
+      setBuildsError(null);
+      void loadBuilds(app, false).then(() =>
+        !cancelled && cliReady ? loadBuilds(app, true) : undefined,
+      );
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the app changes.
-  }, [appKey, cliReady]);
+  }, [activeKey, cliReady]);
 
   useEffect(
     () =>
       onTerminalLifecycle((event) => {
-        if (event.type === 'app-builds' && event.projectId === activeProject)
-          void loadBuilds(false);
+        if (event.type === 'app-builds' && app !== null && event.projectId === app.projectId)
+          void loadBuilds(app, false);
       }),
-    [activeProject, loadBuilds],
+    [app, loadBuilds],
   );
 
   const replace = (build: AppBuild) =>
@@ -381,30 +413,10 @@ export function AppBuildsView({ projects }: { projects: ReturnType<typeof usePro
     <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="app-builds-view">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">App Builds</h1>
-        <Select
-          value={activeProject ?? undefined}
-          onValueChange={(value) => {
-            setProjectId(value);
-            setOverview(null);
-            setBuilds([]);
-            setAppDir(null);
-          }}
-          disabled={items.length === 0}
-        >
-          <SelectTrigger className="h-8 w-36 sm:w-52" aria-label="Project">
-            <SelectValue placeholder="Choose a project" />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((item) => (
-              <SelectItem key={item.project.id} value={item.project.id}>
-                {item.project.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
         <Button
           variant="ghost"
           size="sm"
+          disabled={overview === null}
           onClick={() => setTokenOpen(true)}
           aria-label="Expo account"
         >
@@ -414,9 +426,21 @@ export function AppBuildsView({ projects }: { projects: ReturnType<typeof usePro
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
-          {error && (
-            <Alert variant="destructive" role="alert">
-              <AlertDescription>{error}</AlertDescription>
+          {overviewError && (
+            <Alert variant="destructive" role="alert" data-testid="app-builds-overview-error">
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 break-words">{overviewError}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={overviewLoading}
+                  onClick={() => void loadOverview()}
+                  data-testid="app-builds-overview-retry"
+                >
+                  <RefreshCw className={cn(overviewLoading && 'animate-spin')} />
+                  Retry
+                </Button>
+              </AlertDescription>
             </Alert>
           )}
           {notice && (
@@ -425,95 +449,140 @@ export function AppBuildsView({ projects }: { projects: ReturnType<typeof usePro
             </Alert>
           )}
           {overview === null ? (
-            <p className="text-muted-foreground text-sm">
-              {activeProject === null ? 'Register a project first.' : 'Looking for Expo apps…'}
-            </p>
-          ) : overview.apps.length === 0 ? (
-            <div className="text-muted-foreground flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center text-sm">
-              <Smartphone className="size-6" aria-hidden="true" />
-              <p>
-                No Expo app with an eas.json was found in this project (up to three folders deep).
+            overviewLoading && (
+              <p className="text-muted-foreground text-sm" role="status">
+                Looking for Expo apps…
               </p>
-            </div>
+            )
           ) : (
             <>
               {!overview.cli.available ? (
                 <Alert role="status" data-testid="app-builds-cli-missing">
-                  <AlertDescription>{overview.cli.reason}</AlertDescription>
+                  <AlertDescription>
+                    {overview.cli.reason} · {accountLabel(overview)}
+                  </AlertDescription>
                 </Alert>
               ) : (
                 <p className="text-muted-foreground text-xs" data-testid="app-builds-cli">
                   eas {overview.cli.version ?? ''} from the{' '}
-                  {overview.cli.location === 'project' ? 'project' : 'system PATH'} ·{' '}
-                  {overview.account ? `logged in as ${overview.account}` : 'not logged in'}
+                  {overview.cli.location === 'project'
+                    ? `project ${overview.apps[0]?.projectName ?? ''}`.trim()
+                    : 'system PATH'}{' '}
+                  · {accountLabel(overview)}
                   {overview.hasToken && ' · using the saved access token'}
                 </p>
               )}
-              <div className="flex flex-wrap items-center gap-2">
-                {overview.apps.length > 1 && (
-                  <Select value={app?.appDir} onValueChange={setAppDir}>
-                    <SelectTrigger className="h-8 w-full sm:w-64" aria-label="App">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {overview.apps.map((item) => (
-                        <SelectItem key={item.appDir} value={item.appDir}>
-                          {item.name} {item.appDir && `(${item.appDir})`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                <span className="min-w-0 flex-1 text-sm font-medium">
-                  {overview.apps.length === 1 && app?.name}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!overview.cli.available || loading}
-                  onClick={() => void loadBuilds(true)}
-                  data-testid="app-builds-refresh"
-                >
-                  <RefreshCw className={cn(loading && 'animate-spin')} />
-                  Refresh
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={!overview.cli.available || app === null || app.profiles.length === 0}
-                  onClick={() => setCreating(true)}
-                  data-testid="app-builds-new"
-                >
-                  <Plus />
-                  New build
-                </Button>
-              </div>
-              {builds.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  {loading ? 'Reading builds from EAS…' : 'No builds yet.'}
+              {overview.skippedProjects.length > 0 && (
+                <p className="text-muted-foreground text-xs" data-testid="app-builds-skipped">
+                  Not searched: {skippedProjectsLabel(overview.skippedProjects)}.
                 </p>
+              )}
+              {overview.truncated && (
+                <p className="text-muted-foreground text-xs" data-testid="app-builds-truncated">
+                  Showing the first {ACCOUNT_APPS_MAX} apps found.
+                </p>
+              )}
+              {overview.apps.length === 0 ? (
+                <div className="text-muted-foreground flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center text-sm">
+                  <Smartphone className="size-6" aria-hidden="true" />
+                  <p>
+                    {projects.items?.length === 0
+                      ? 'Register a project first.'
+                      : 'No Expo app with an eas.json was found in your projects (up to three folders deep).'}
+                  </p>
+                </div>
               ) : (
-                <ul className="flex flex-col gap-2" aria-label="Builds">
-                  {builds.map((build) => (
-                    <BuildCard
-                      key={build.id}
-                      build={build}
-                      appName={app?.name ?? 'app'}
-                      expanded={expanded === build.id}
-                      onToggle={() =>
-                        setExpanded((current) => (current === build.id ? null : build.id))
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {overview.apps.length > 1 ? (
+                      <Select value={activeKey ?? undefined} onValueChange={setSelectedKey}>
+                        <SelectTrigger
+                          className="h-8 w-full min-w-0 sm:w-72"
+                          aria-label="App"
+                          data-testid="app-builds-app"
+                        >
+                          <SelectValue placeholder="Choose an app" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {groups.map((group) => (
+                            <SelectGroup key={group.projectId}>
+                              <SelectLabel>{group.projectName}</SelectLabel>
+                              {group.apps.map((item) => (
+                                <SelectItem key={appKey(item)} value={appKey(item)}>
+                                  {item.name} {item.appDir && `(${item.appDir})`}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : null}
+                    <span
+                      className="min-w-0 flex-1 truncate text-sm"
+                      title={app ? `${app.name} · ${app.projectName}` : undefined}
+                      data-testid="app-builds-app-project"
+                    >
+                      {overview.apps.length === 1 && app && (
+                        <span className="font-medium">{app.name} · </span>
+                      )}
+                      <span className="text-muted-foreground">{app?.projectName}</span>
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!overview.cli.available || loading || app === null}
+                      onClick={() => app && void loadBuilds(app, true)}
+                      data-testid="app-builds-refresh"
+                    >
+                      <RefreshCw className={cn(loading && 'animate-spin')} />
+                      Refresh
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={
+                        !overview.cli.available || app === null || app.profiles.length === 0
                       }
-                      onChanged={replace}
-                    />
-                  ))}
-                </ul>
+                      onClick={() => setCreating(true)}
+                      data-testid="app-builds-new"
+                    >
+                      <Plus />
+                      New build
+                    </Button>
+                  </div>
+                  {buildsError && (
+                    <Alert variant="destructive" role="alert" data-testid="app-builds-error">
+                      <AlertDescription>{buildsError}</AlertDescription>
+                    </Alert>
+                  )}
+                  {builds.length === 0 ? (
+                    <p className="text-muted-foreground text-sm">
+                      {loading ? 'Reading builds from EAS…' : 'No builds yet.'}
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-2" aria-label="Builds">
+                      {builds.map((build) => (
+                        <BuildCard
+                          key={build.id}
+                          build={build}
+                          appName={app?.name ?? 'app'}
+                          expanded={expanded === build.id}
+                          onToggle={() =>
+                            setExpanded((current) => (current === build.id ? null : build.id))
+                          }
+                          onChanged={replace}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                </>
               )}
             </>
           )}
         </div>
       </div>
-      {creating && app !== null && activeProject !== null && (
+      {creating && app !== null && (
         <NewBuildDialog
-          projectId={activeProject}
+          projectId={app.projectId}
           appDir={app.appDir}
           appName={app.name}
           profiles={app.profiles}
@@ -530,7 +599,7 @@ export function AppBuildsView({ projects }: { projects: ReturnType<typeof usePro
         <TokenDialog
           hasToken={overview.hasToken}
           onClose={() => setTokenOpen(false)}
-          onChanged={() => activeProject !== null && void loadOverview(activeProject)}
+          onChanged={() => void loadOverview()}
         />
       )}
     </main>

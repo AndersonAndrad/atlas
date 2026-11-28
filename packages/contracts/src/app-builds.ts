@@ -43,20 +43,65 @@ export interface ExpoApp {
   profiles: string[];
 }
 
+/** Where the local `eas` CLI is and which version it is. */
+export interface AppBuildsCliStatus {
+  available: boolean;
+  /** Where `eas` was found, e.g. the project's node_modules; null when missing. */
+  location: 'project' | 'path' | null;
+  version: string | null;
+  /** Safe to show; null when available. */
+  reason: string | null;
+}
+
+/**
+ * What `eas whoami` said (PLAN-070 Q3): `LOGGED_IN` with a valid account name,
+ * `NOT_LOGGED_IN` when it reported no login, `UNKNOWN` otherwise (no CLI, timeout,
+ * unreadable answer).
+ */
+export const APP_BUILDS_ACCOUNT_STATES = ['LOGGED_IN', 'NOT_LOGGED_IN', 'UNKNOWN'] as const;
+export type AppBuildsAccountState = (typeof APP_BUILDS_ACCOUNT_STATES)[number];
+
 export interface AppBuildsOverview {
   apps: ExpoApp[];
-  cli: {
-    available: boolean;
-    /** Where `eas` was found, e.g. the project's node_modules; null when missing. */
-    location: 'project' | 'path' | null;
-    version: string | null;
-    /** Safe to show; null when available. */
-    reason: string | null;
-  };
+  cli: AppBuildsCliStatus;
   /** The Expo account `eas whoami` reports; null when not logged in or unknown. */
   account: string | null;
+  accountState: AppBuildsAccountState;
   /** An EXPO_TOKEN is stored (encrypted) for the CLI. */
   hasToken: boolean;
+}
+
+/** Account-wide overview limits (PLAN-070 Q2). */
+export const ACCOUNT_APPS_MAX = 200;
+export const ACCOUNT_SCAN_CONCURRENCY = 4;
+export const ACCOUNT_SCAN_PROJECT_TIMEOUT_MS = 5_000;
+
+/** An Expo app found in one of the registered projects. */
+export interface AccountExpoApp extends ExpoApp {
+  projectName: string;
+}
+
+export interface AppBuildsSkippedProject {
+  projectId: string;
+  projectName: string;
+  reason: 'unavailable' | 'timed-out';
+}
+
+/**
+ * The Expo account and the apps of every registered project (PLAN-070): no project needs
+ * to be selected. Builds are still read and started per app, with its `projectId`.
+ */
+export interface AppBuildsAccountOverview {
+  cli: AppBuildsCliStatus;
+  account: string | null;
+  accountState: AppBuildsAccountState;
+  hasToken: boolean;
+  /** Sorted by project name, then app folder; at most ACCOUNT_APPS_MAX. */
+  apps: AccountExpoApp[];
+  skippedProjects: AppBuildsSkippedProject[];
+  /** More than ACCOUNT_APPS_MAX apps were found. */
+  truncated: boolean;
+  checkedAt: string;
 }
 
 export interface AppBuildValidation {
@@ -105,6 +150,7 @@ const AppDir = z
   );
 
 export const AppBuildsOverviewSchema = z.strictObject({ projectId: ProjectIdSchema });
+export type AppBuildsOverviewInput = z.input<typeof AppBuildsOverviewSchema>;
 
 export const ListAppBuildsSchema = z.strictObject({
   projectId: ProjectIdSchema,

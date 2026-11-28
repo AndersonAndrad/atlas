@@ -55,12 +55,13 @@ export class EasCliRunner {
     }
     const local = await findExecutable('eas', folders.join(path.delimiter), this.options.platform);
     if (local !== null) return { file: local, location: 'project' };
-    const global = await findExecutable(
-      'eas',
-      await this.options.searchPath(),
-      this.options.platform,
-    );
+    const global = await this.locateOnPath();
     return global === null ? null : { file: global, location: 'path' };
+  }
+
+  /** The `eas` of the PATH only, for the account-wide overview (PLAN-070). */
+  async locateOnPath(): Promise<string | null> {
+    return findExecutable('eas', await this.options.searchPath(), this.options.platform);
   }
 
   run(
@@ -248,11 +249,18 @@ export function easVersion(stdout: string): string | null {
   return /eas-cli\/(\d+\.\d+\.\d+[^\s]*)/.exec(stdout)?.[1] ?? null;
 }
 
+/** eas answered that no account is logged in. */
+export function easNotLoggedIn(result: EasCliResult): boolean {
+  return (
+    !result.timedOut && /not logged in|log in|login/i.test(`${result.stderr}\n${result.stdout}`)
+  );
+}
+
 /** The short reason of a failed `eas` call, never its whole output. */
 export function easFailure(result: EasCliResult): string {
   if (result.timedOut) return 'eas did not answer in time.';
   const text = `${result.stderr}\n${result.stdout}`;
-  if (/not logged in|log in|login/i.test(text)) {
+  if (easNotLoggedIn(result)) {
     return 'eas is not logged in. Run "eas login" in a terminal, or save an access token.';
   }
   const line = text

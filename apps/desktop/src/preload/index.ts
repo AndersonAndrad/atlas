@@ -446,7 +446,8 @@ const api: AtlasApi = {
     overview: () => ipcRenderer.invoke(IPC_CHANNELS.processesOverview),
   },
   appBuilds: {
-    overview: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsOverview, projectId),
+    overview: (input) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsOverview, input),
+    accountOverview: () => ipcRenderer.invoke(IPC_CHANNELS.appBuildsAccountOverview),
     list: (input) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsList, input),
     start: (input) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsStart, input),
     refresh: (buildId) => ipcRenderer.invoke(IPC_CHANNELS.appBuildsRefresh, buildId),

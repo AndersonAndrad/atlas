@@ -12,6 +12,10 @@ import {
   DEFAULT_PROJECT_GIT_SETTINGS,
   IPC_CHANNELS,
   IPC_SEND_CHANNELS,
+  ENGINE_METHOD_PARAMS,
+  type AppBuildsAccountOverview,
+  type AppBuildsOverview,
+  type EngineMethod,
   type AtlasSession,
   type AtlasSessionDetails,
   type DirectoryChoice,
@@ -60,6 +64,7 @@ describe('desktop IPC handlers', () => {
   let savePath: string | null = null;
   let vault: Map<string, string>;
   let vaultAvailable: boolean;
+  let forwarded: { method: string; params: unknown[] }[];
 
   const trustedEvent = {} as IpcMainInvokeEvent;
   const invoke = <T>(channel: string, ...args: unknown[]) =>
@@ -102,8 +107,12 @@ describe('desktop IPC handlers', () => {
     vaultAvailable = true;
     engine.terminals!.onEvent((event, subscriberId) => events.push({ event, subscriberId }));
     const dispatcher = createEngineDispatcher(engine);
+    forwarded = [];
     const caller: EngineCaller = {
-      call: (method, ...params) => dispatcher.call(method, params, 'desktop') as never,
+      call: (method, ...params) => {
+        forwarded.push({ method, params });
+        return dispatcher.call(method, params, 'desktop') as never;
+      },
     };
     handlers = new Map();
     listeners = new Map();
@@ -253,6 +262,94 @@ describe('desktop IPC handlers', () => {
         '../escape/app.apk',
       ),
     ).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
+  });
+
+  it('reads the App Builds overview with the Engine input shape (PLAN-070)', async () => {
+    // A fake project-local eas keeps the test away from any real CLI.
+    const bin = path.join(workspace, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      path.join(bin, 'eas'),
+      '#!/bin/sh\ncase "$1" in\n  --version) echo "eas-cli/16.3.1 test";;\n  whoami) echo tester;;\n  *) exit 1;;\nesac\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(path.join(workspace, 'eas.json'), JSON.stringify({ build: { preview: {} } }));
+    const project = await registerProject();
+
+    const overview = await invoke<AppBuildsOverview>(IPC_CHANNELS.appBuildsOverview, {
+      projectId: project.id,
+    });
+    expect(overview).toMatchObject({
+      ok: true,
+      data: {
+        apps: [{ projectId: project.id, appDir: '', profiles: ['preview'] }],
+        cli: { available: true, location: 'project', version: '16.3.1' },
+        account: 'tester',
+        accountState: 'LOGGED_IN',
+      },
+    });
+    // The old bare id is refused by the main process before it reaches the Engine.
+    forwarded = [];
+    expect(await invoke(IPC_CHANNELS.appBuildsOverview, project.id)).toMatchObject({
+      ok: false,
+      error: { code: 'VALIDATION_FAILED' },
+    });
+    expect(forwarded).toEqual([]);
+
+    // No project selected: the apps of every registered project, tagged with it.
+    const account = await invoke<AppBuildsAccountOverview>(IPC_CHANNELS.appBuildsAccountOverview);
+    expect(account).toMatchObject({
+      ok: true,
+      data: {
+        apps: [{ projectId: project.id, projectName: 'W', appDir: '' }],
+        skippedProjects: [],
+        truncated: false,
+      },
+    });
+  });
+
+  it('forwards App Builds arguments the Engine accepts (PLAN-070)', async () => {
+    const buildId = '11111111-1111-4111-8111-111111111111';
+    const projectId = '00000000-0000-4000-8000-0000000000a1';
+    savePath = path.join(temp.dir, 'app.apk');
+    const calls: [string, ...unknown[]][] = [
+      [IPC_CHANNELS.appBuildsOverview, { projectId }],
+      [IPC_CHANNELS.appBuildsAccountOverview],
+      [IPC_CHANNELS.appBuildsList, { projectId, appDir: '' }],
+      [
+        IPC_CHANNELS.appBuildsStart,
+        { projectId, appDir: '', platform: 'android', profile: 'preview', confirm: true },
+      ],
+      [IPC_CHANNELS.appBuildsRefresh, buildId],
+      [
+        IPC_CHANNELS.appBuildsSetValidation,
+        { buildId, installed: true, tested: false, versionChecked: false, note: null },
+      ],
+      [IPC_CHANNELS.appBuildsDownload, buildId, 'app.apk'],
+    ];
+    for (const [channel, ...args] of calls) await invoke(channel, ...args);
+    expect(forwarded.map((call) => call.method)).toEqual([
+      'appBuilds.overview',
+      'appBuilds.accountOverview',
+      'appBuilds.list',
+      'appBuilds.start',
+      'appBuilds.refresh',
+      'appBuilds.setValidation',
+      'appBuilds.download',
+    ]);
+    // What the preload sends reaches the Engine unchanged (PLAN-074): the overview as
+    // `{ projectId }`, never a bare id, and the account overview with no arguments.
+    expect(forwarded[0]).toEqual({ method: 'appBuilds.overview', params: [{ projectId }] });
+    expect(forwarded[1]).toEqual({ method: 'appBuilds.accountOverview', params: [] });
+    // Desktop only: the CLI client cannot read the account-wide overview.
+    await expect(
+      createEngineDispatcher(engine).call('appBuilds.accountOverview', [], 'cli'),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    for (const { method, params } of forwarded) {
+      expect(ENGINE_METHOD_PARAMS[method as EngineMethod].safeParse(params).success, method).toBe(
+        true,
+      );
+    }
   });
 
   it('stores system notification preferences (SDD-009 Milestone B)', async () => {

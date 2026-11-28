@@ -313,6 +313,7 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
     },
     'processes.overview': () => engine.processOverview(),
     'appBuilds.overview': ([input]: [unknown]) => engine.appBuilds.overview(input),
+    'appBuilds.accountOverview': () => engine.appBuilds.accountOverview(),
     'appBuilds.list': ([input]: [unknown]) => engine.appBuilds.list(input),
     'appBuilds.start': ([input]: [unknown]) => engine.appBuilds.start(input),
     'appBuilds.refresh': ([id]: [unknown]) => engine.appBuilds.refresh(id),

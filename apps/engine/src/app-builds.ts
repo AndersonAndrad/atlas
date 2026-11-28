@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import {
+  ACCOUNT_APPS_MAX,
+  ACCOUNT_SCAN_CONCURRENCY,
+  ACCOUNT_SCAN_PROJECT_TIMEOUT_MS,
   ACTIVE_APP_BUILD_STATUSES,
   APP_BUILD_POLL_SECONDS,
   AppBuildIdSchema,
@@ -15,9 +18,14 @@ import {
   SetAppBuildValidationSchema,
   StartAppBuildSchema,
   parseInput,
+  type AccountExpoApp,
   type AppBuild,
   type AppBuildDownload,
+  type AppBuildsAccountOverview,
+  type AppBuildsAccountState,
+  type AppBuildsCliStatus,
   type AppBuildsOverview,
+  type AppBuildsSkippedProject,
   type BackgroundJob,
   type CreateJobInput,
   type CreateNotificationInput,
@@ -36,6 +44,7 @@ import { AtlasError, describeError, type Logger } from '@atlas/shared';
 import {
   APP_BUILD_LIST_LIMIT,
   easFailure,
+  easNotLoggedIn,
   easVersion,
   parseBuilds,
   toAppBuild,
@@ -63,12 +72,32 @@ const DOWNLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const FOLLOW_MAX_MS = 48 * 60 * 60_000;
 const FOLLOWED_PER_TICK = 20;
 const ACCOUNT_CACHE_MS = 60_000;
+const CLI_INFO_TIMEOUT_MS = 15_000;
+const MISSING_CLI_REASON =
+  'The eas CLI was not found. Add it to the project with an exact version (for example "pnpm add --save-dev --save-exact eas-cli@<version>") or install it globally.';
+
+interface RegisteredProject {
+  id: string;
+  name: string;
+  workspacePath: string;
+  available: boolean;
+}
+
+interface AccountStatus {
+  account: string | null;
+  accountState: AppBuildsAccountState;
+}
+
+/** A project scan passed its deadline (PLAN-070 Q2). */
+class ScanTimeout extends Error {}
 
 export interface AppBuildCli {
   locate(
     appFolder: string,
     projectFolder: string,
   ): Promise<{ file: string; location: 'project' | 'path' } | null>;
+  /** The `eas` of the PATH only; null when missing. */
+  locateOnPath(): Promise<string | null>;
   run(
     file: string,
     args: readonly string[],
@@ -78,9 +107,14 @@ export interface AppBuildCli {
 
 export interface AppBuildServiceDependencies {
   store: AppBuildStore;
-  project(
-    projectId: string,
-  ): Promise<{ id: string; name: string; workspacePath: string; available: boolean } | null>;
+  project(projectId: string): Promise<RegisteredProject | null>;
+  /** Every registered project, for the account-wide overview. */
+  projects(): Promise<RegisteredProject[]>;
+  /**
+   * A folder owned by ATLAS where `eas --version` and `eas whoami` run without a project,
+   * so no project's configuration is read for the account-wide overview.
+   */
+  workFolder: string;
   cli: AppBuildCli;
   hasToken(): boolean;
   jobs: { create(input: CreateJobInput): Promise<BackgroundJob> };
@@ -112,7 +146,7 @@ export class AppBuildService {
   private timer: unknown = null;
   private started = false;
   private ticking = false;
-  private readonly accounts = new Map<string, { at: number; account: string | null }>();
+  private readonly accounts = new Map<string, { at: number; status: AccountStatus }>();
   private readonly versions = new Map<string, string | null>();
   private readonly timers: NonNullable<AppBuildServiceDependencies['timers']>;
 
@@ -136,29 +170,107 @@ export class AppBuildService {
     const folder =
       apps[0] === undefined ? project.workspacePath : this.appFolder(project, apps[0].appDir);
     const located = await this.deps.cli.locate(folder, project.workspacePath);
+    return { apps, ...(await this.cliAndAccount(located, folder)) };
+  }
+
+  /**
+   * The `eas` CLI, the logged-in account and the Expo apps of every registered project
+   * (PLAN-070). Unavailable or slow projects are listed as skipped, never failing the call.
+   */
+  async accountOverview(): Promise<AppBuildsAccountOverview> {
+    const startedAt = Date.now();
+    const projects = await this.deps.projects();
+    const skipped: AppBuildsSkippedProject[] = [];
+    const found: AccountExpoApp[] = [];
+    const skip = (project: RegisteredProject, reason: AppBuildsSkippedProject['reason']) => {
+      skipped.push({ projectId: project.id, projectName: project.name, reason });
+    };
+    const available: RegisteredProject[] = [];
+    for (const project of projects) {
+      if (project.available) available.push(project);
+      else skip(project, 'unavailable');
+    }
+    await forEachLimited(available, ACCOUNT_SCAN_CONCURRENCY, async (project) => {
+      const deadline = this.deps.clock.now().getTime() + ACCOUNT_SCAN_PROJECT_TIMEOUT_MS;
+      try {
+        const apps = await this.apps(project, deadline);
+        found.push(...apps.map((app) => ({ ...app, projectName: project.name })));
+      } catch (error) {
+        if (error instanceof ScanTimeout) {
+          skip(project, 'timed-out');
+          return;
+        }
+        this.deps.logger.warn('App builds project scan failed', {
+          projectId: project.id,
+          error: describeError(error),
+        });
+        skip(project, 'unavailable');
+      }
+    });
+    found.sort(
+      (a, b) =>
+        a.projectName.localeCompare(b.projectName) ||
+        a.projectId.localeCompare(b.projectId) ||
+        a.appDir.localeCompare(b.appDir),
+    );
+    skipped.sort((a, b) => a.projectName.localeCompare(b.projectName));
+    const apps = found.slice(0, ACCOUNT_APPS_MAX);
+    const located = await this.locateForAccount(apps, available);
+    if (located !== null) await mkdir(this.deps.workFolder, { recursive: true });
+    const status = await this.cliAndAccount(located, this.deps.workFolder);
+    this.deps.logger.info('App builds account overview read', {
+      projects: projects.length,
+      apps: found.length,
+      skipped: skipped.length,
+      truncated: found.length > ACCOUNT_APPS_MAX,
+      cliAvailable: status.cli.available,
+      accountState: status.accountState,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      ...status,
+      apps,
+      skippedProjects: skipped,
+      truncated: found.length > ACCOUNT_APPS_MAX,
+      checkedAt: this.now(),
+    };
+  }
+
+  /** The PATH first; otherwise the project-local `eas` of the first listed app. */
+  private async locateForAccount(
+    apps: readonly ExpoApp[],
+    projects: readonly RegisteredProject[],
+  ): Promise<{ file: string; location: 'project' | 'path' } | null> {
+    const onPath = await this.deps.cli.locateOnPath();
+    if (onPath !== null) return { file: onPath, location: 'path' };
+    const first = apps[0];
+    const project = first && projects.find((item) => item.id === first.projectId);
+    if (first === undefined || project === undefined) return null;
+    return this.deps.cli.locate(this.appFolder(project, first.appDir), project.workspacePath);
+  }
+
+  /** What the overviews report about the CLI and the account, run in `cwd`. */
+  private async cliAndAccount(
+    located: { file: string; location: 'project' | 'path' } | null,
+    cwd: string,
+  ): Promise<{ cli: AppBuildsCliStatus; hasToken: boolean } & AccountStatus> {
+    const hasToken = this.deps.hasToken();
     if (located === null) {
       return {
-        apps,
-        cli: {
-          available: false,
-          location: null,
-          version: null,
-          reason:
-            'The eas CLI was not found. Add it to the project with an exact version (for example "pnpm add --save-dev --save-exact eas-cli@<version>") or install it globally.',
-        },
+        cli: { available: false, location: null, version: null, reason: MISSING_CLI_REASON },
         account: null,
-        hasToken: this.deps.hasToken(),
+        accountState: 'UNKNOWN',
+        hasToken,
       };
     }
-    const [version, account] = await Promise.all([
-      this.version(located.file, folder),
-      this.account(located.file, folder),
+    const [version, status] = await Promise.all([
+      this.version(located.file, cwd),
+      this.account(located.file, cwd),
     ]);
     return {
-      apps,
       cli: { available: true, location: located.location, version, reason: null },
-      account,
-      hasToken: this.deps.hasToken(),
+      ...status,
+      hasToken,
     };
   }
 
@@ -486,30 +598,46 @@ export class AppBuildService {
   private async version(file: string, cwd: string): Promise<string | null> {
     if (!this.versions.has(file)) {
       const result = await this.deps.cli
-        .run(file, ['--version'], { cwd, timeoutMs: 15_000 })
+        .run(file, ['--version'], { cwd, timeoutMs: CLI_INFO_TIMEOUT_MS })
         .catch(() => null);
       this.versions.set(file, result === null ? null : easVersion(result.stdout));
     }
     return this.versions.get(file) ?? null;
   }
 
-  private async account(file: string, cwd: string): Promise<string | null> {
+  /** `eas whoami`, cached for a minute (also when unknown, so a hanging CLI is not re-run). */
+  private async account(file: string, cwd: string): Promise<AccountStatus> {
     const key = `${file}\n${this.deps.hasToken()}`;
     const cached = this.accounts.get(key);
-    if (cached && Date.now() - cached.at < ACCOUNT_CACHE_MS) return cached.account;
+    if (cached && Date.now() - cached.at < ACCOUNT_CACHE_MS) return cached.status;
     const result = await this.deps.cli
-      .run(file, ['whoami'], { cwd, timeoutMs: 15_000 })
+      .run(file, ['whoami'], { cwd, timeoutMs: CLI_INFO_TIMEOUT_MS })
       .catch(() => null);
     const line = result?.exitCode === 0 ? result.stdout.trim().split('\n')[0]?.trim() : null;
     const account = line && /^[\w.@-]{1,100}$/.test(line) ? line : null;
-    this.accounts.set(key, { at: Date.now(), account });
-    return account;
+    const status: AccountStatus =
+      account !== null
+        ? { account, accountState: 'LOGGED_IN' }
+        : result !== null && result.exitCode !== 0 && easNotLoggedIn(result)
+          ? { account: null, accountState: 'NOT_LOGGED_IN' }
+          : { account: null, accountState: 'UNKNOWN' };
+    this.accounts.set(key, { at: Date.now(), status });
+    return status;
   }
 
-  /** Folders with `eas.json`, up to three levels down, skipping dependencies and output. */
-  private async apps(project: { id: string; workspacePath: string }): Promise<ExpoApp[]> {
+  /**
+   * Folders with `eas.json`, up to three levels down, skipping dependencies and output.
+   * With a deadline (epoch ms), throws ScanTimeout once it passes, checked between folders.
+   */
+  private async apps(
+    project: { id: string; workspacePath: string },
+    deadline?: number,
+  ): Promise<ExpoApp[]> {
     const found: ExpoApp[] = [];
     const visit = async (relative: string, depth: number): Promise<void> => {
+      if (deadline !== undefined && this.deps.clock.now().getTime() > deadline) {
+        throw new ScanTimeout();
+      }
       const folder = path.join(project.workspacePath, relative);
       const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
       if (entries.some((entry) => entry.isFile() && entry.name === 'eas.json')) {
@@ -593,6 +721,22 @@ export class AppBuildService {
   private now(): string {
     return this.deps.clock.now().toISOString();
   }
+}
+
+/** Runs `task` for every item, at most `limit` at a time. */
+async function forEachLimited<T>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const item = items[next++] as T;
+      await task(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
 async function readJson(file: string): Promise<unknown> {

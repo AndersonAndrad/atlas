@@ -1852,6 +1852,14 @@ export function createEngine(options: EngineOptions = {}): Engine {
         available: details.availability.status === 'available',
       };
     },
+    projects: async () =>
+      (await projects.listDetails()).map((item) => ({
+        id: item.project.id,
+        name: item.project.name,
+        workspacePath: item.project.workspacePath,
+        available: item.availability.status === 'available',
+      })),
+    workFolder: path.join(dataDir, 'eas'),
     cli: new EasCliRunner({
       searchPath: cliSearchPath,
       env: () =>
