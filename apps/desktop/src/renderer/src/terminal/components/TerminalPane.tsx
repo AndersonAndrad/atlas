@@ -55,7 +55,8 @@ import { GitBadges } from '@/components/git/GitBadges';
 import { pendingGitActions } from '@/components/git/git-format';
 import { useTerminalGit } from '../hooks/useGitStatus';
 import { useTerminalLlmUsage } from '../hooks/useTerminalLlmUsage';
-import { TerminalView } from '../state/terminal-view';
+import { TerminalView, type TerminalSizing } from '../state/terminal-view';
+import { reportMemberSeen, useAgentMemberOfTerminal } from '@/agents/state/agent-executions';
 import { endedSummary } from '../format';
 import { TerminalStatusDot } from './TerminalStatusDot';
 import { markTerminalReviewed, useTerminalActivity } from '../state/terminal-activity';
@@ -114,6 +115,13 @@ interface TerminalPaneProps {
   projectAvailable: boolean;
   canSplit: boolean;
   registerHandle: (paneId: string, handle: TerminalPaneHandle | null) => void;
+  /**
+   * `drive` (default) sets the PTY size; `follow` renders at the session's size and never
+   * resizes it (Agents console grid tiles, SDD-028).
+   */
+  sizing?: TerminalSizing;
+  /** Receives the visible screen as text when the pane unmounts (console tiles keep it). */
+  onScreenCapture?: (screen: string) => void;
 }
 
 export function TerminalPane({
@@ -136,6 +144,8 @@ export function TerminalPane({
   projectAvailable,
   canSplit,
   registerHandle,
+  sizing = 'drive',
+  onScreenCapture,
 }: TerminalPaneProps) {
   const git = useTerminalGit(session.id, session.currentCwd, session.status === 'RUNNING');
   const snapshot = git.context?.git.state === 'repository' ? git.context.git.snapshot : null;
@@ -252,7 +262,21 @@ export function TerminalPane({
     }
   }
   // Read at mount only; later changes are applied through the effects below.
-  const initialRef = useRef({ preferences, running });
+  const initialRef = useRef({ preferences, running, sizing });
+  const captureRef = useRef(onScreenCapture);
+  useEffect(() => {
+    captureRef.current = onScreenCapture;
+  }, [onScreenCapture]);
+  // Read when the view is created or switches sizing; kept current before those effects run.
+  const sessionSizeRef = useRef({ columns: session.columns, rows: session.rows });
+  useLayoutEffect(() => {
+    sessionSizeRef.current = { columns: session.columns, rows: session.rows };
+  }, [session.columns, session.rows]);
+  // A team member shown here (Terminals or Agents console) is reported as seen while the
+  // pane is active (SDD-028 B).
+  const member = useAgentMemberOfTerminal(session.id);
+  const memberExecution = member?.execution;
+  const memberFlagged = (member?.execution.stages[member.stageIndex]?.attention ?? null) !== null;
   const activeRef = useRef(active);
   useEffect(() => {
     activeRef.current = active;
@@ -271,16 +295,38 @@ export function TerminalPane({
       preferences: initialRef.current.preferences,
       acceptsInput: initialRef.current.running,
       onError: setAttachError,
+      sizing: initialRef.current.sizing,
+      sessionSize: sessionSizeRef.current,
     });
     viewRef.current = view;
     void view.start();
     // A session shown in the active pane (e.g. after switching tabs) takes focus.
     if (activeRef.current) view.focus();
     return () => {
+      captureRef.current?.(view.screenText());
       view.dispose();
       if (viewRef.current === view) viewRef.current = null;
     };
   }, [session.id]);
+
+  useEffect(() => viewRef.current?.setSizing(sizing, sessionSizeRef.current), [sizing, session.id]);
+  useEffect(
+    () => viewRef.current?.setSessionSize({ columns: session.columns, rows: session.rows }),
+    [session.columns, session.rows],
+  );
+  // Reported again when the pane becomes active or the member gets flagged; the store
+  // throttles repeated reports.
+  const memberStage = member?.stageIndex ?? null;
+  const memberRef = useRef(memberExecution);
+  useEffect(() => {
+    memberRef.current = memberExecution;
+  }, [memberExecution]);
+  useEffect(() => {
+    const execution = memberRef.current;
+    if (active && execution !== undefined && memberStage !== null) {
+      reportMemberSeen(execution, memberStage);
+    }
+  }, [active, memberExecution?.id, memberStage, memberFlagged]);
 
   useEffect(() => viewRef.current?.setAcceptsInput(running), [running]);
   useEffect(() => viewRef.current?.setPreferences(preferences), [preferences]);

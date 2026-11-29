@@ -1,13 +1,19 @@
 import {
   ACTIVE_TEAM_EXECUTION_STATUSES,
   ApproveTeamPlanSchema,
+  DEFAULT_TEAM_PREFERENCES,
   NOTIFICATION_MESSAGE_MAX,
   NOTIFICATION_TITLE_MAX,
   STAGE_STATUS_OF_EXECUTION,
   TeamContinueActionSchema,
+  TeamPreferencesSchema,
+  TeamStageIndexSchema,
   TEAM_ROLE_CONTEXT,
+  TEAM_ROLE_LABELS,
   TEAM_SUMMARY_FILES_MAX,
+  currentWaveStages,
   parseInput,
+  teamWaves,
   type AiProvider,
   type ApproveTeamPlanInput,
   type BackgroundJob,
@@ -25,22 +31,28 @@ import {
   type TeamContinueAction,
   type TeamExecution,
   type TeamPauseReason,
+  type TeamPreferences,
   type TeamPreflightOption,
   type TeamProfileOption,
   type TeamProposal,
   type TeamStage,
+  type TeamStageAttention,
+  type TeamStageStatus,
   type UsageOverview,
 } from '@atlas/contracts';
 import {
   assessTask,
+  briefFiles,
   proposeStages,
   stageObjective,
   teamRisks,
+  waveOverlaps,
   type ResolvedTarget,
   type SharedContextService,
   type TeamExecutionStore,
 } from '@atlas/context';
 import { AtlasError, describeError, type Logger } from '@atlas/shared';
+import type { TaskExecutionStartOptions } from './task-executions.js';
 
 const PROVIDER_NAMES: Record<AiProvider, string> = { claude: 'Claude Code', codex: 'Codex' };
 export const TEAM_HISTORY_LIMIT = 10;
@@ -54,15 +66,41 @@ const PAUSE_MESSAGES: Record<TeamPauseReason, string> = {
   'engine-restart': 'stopped when ATLAS quit',
 };
 
+/** Where the attention preference is stored (SDD-028 Q3). */
+export const TEAM_PREFERENCES_KEY = 'team.preferences';
+/** How often members are checked for attention (SDD-028). */
+export const TEAM_ATTENTION_INTERVAL_MS = 30_000;
+/** Opening a member again within this time is not saved again (SDD-028). */
+const SEEN_THROTTLE_MS = 60_000;
+const MINUTE_MS = 60_000;
+
+/** Ended without success: the user retries, skips or takes it as finished. */
+const UNSUCCESSFUL: readonly TeamStageStatus[] = [
+  'FAILED',
+  'UNTRACKED',
+  'INTERRUPTED',
+  'CANCELLED',
+];
+/** Ended members a user may still need to look at (SDD-028 `unseen`). */
+const ENDED: readonly TeamStageStatus[] = ['SUCCEEDED', 'FAILED', 'UNTRACKED', 'INTERRUPTED'];
+
+/** Done for the wave: succeeded, skipped, or taken as finished by the user. */
+const isDone = (stage: TeamStage) =>
+  stage.status === 'SUCCEEDED' || stage.status === 'SKIPPED' || (stage.acceptedAt ?? null) !== null;
+
+const latestTime = (...values: (string | Date | null | undefined)[]): number =>
+  Math.max(
+    ...values.map((value) =>
+      value == null ? Number.NEGATIVE_INFINITY : new Date(value).getTime(),
+    ),
+  );
+
 const truncate = (value: string, max: number) =>
   value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 
 /** The parts of the Task Execution Hub a team uses (SDD-025 Task 02). */
 export interface TeamTaskRuns {
-  execute(
-    input: ExecuteTaskInput,
-    options: { groupId?: string; directory?: string },
-  ): Promise<TaskExecution>;
+  execute(input: ExecuteTaskInput, options: TaskExecutionStartOptions): Promise<TaskExecution>;
   cancel(target: ContextTarget, id: string): Promise<TaskExecution>;
   review(target: ContextTarget, id: string): Promise<TaskExecution>;
   activeForTask(taskId: string): Promise<TaskExecution | null>;
@@ -98,6 +136,18 @@ export interface TeamExecutionServiceDependencies {
     workingDirectory(worktreeId: string, projectId: string): Promise<string>;
     branch(worktreeId: string): Promise<string | null>;
   };
+  /** What the terminals of members show (SDD-028 attention); in memory in the Engine. */
+  terminals: {
+    /** When the terminal last printed output; null when unknown. */
+    lastOutputAt(terminalId: string): Date | null;
+    /** When the user last marked the terminal reviewed; null when never. */
+    reviewedAt(terminalId: string): Date | null;
+  };
+  /** Application settings, for the attention preference. */
+  settings: {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<void>;
+  };
   publishNotification: (input: CreateNotificationInput) => Promise<void>;
   onChange: (execution: TeamExecution) => void;
   generateId: () => string;
@@ -115,8 +165,11 @@ const isActive = (execution: TeamExecution) =>
 
 /**
  * "Execute with ATLAS" (SDD-026 Task 02). ATLAS has no multi-agent orchestration engine
- * yet (SDD-005 Milestone B), so an approved team runs as a sequence of ordinary task
- * executions, one member per stage in its own terminal, through the Task Execution Hub.
+ * yet (SDD-005 Milestone B), so an approved team runs as a sequence of waves of ordinary
+ * task executions, one member per stage in its own terminal, through the Task Execution Hub.
+ * Members of one wave run at the same time; the next wave starts when every member of the
+ * current one succeeded or was skipped (SDD-028). Stages without a wave run alone, so teams
+ * approved before 0.57.0 run one member at a time as before.
  * Nothing runs before approval; nothing is retried, skipped or added without the user;
  * the task is never completed: a finished team asks for review.
  */
@@ -253,8 +306,20 @@ export class TeamExecutionService {
           endedAt: null,
           changedFiles: [],
           commits: [],
+          wave: stage.wave ?? null,
         };
       });
+      // Checked again here: a hand-edited preview cannot put overlapping members together.
+      const overlap = waveOverlaps(
+        stages.map((stage) => ({ wave: stage.wave, files: briefFiles(stage.brief) })),
+      )[0];
+      if (overlap !== undefined) {
+        const [a, b] = overlap;
+        throw invalid(
+          'stages',
+          `${TEAM_ROLE_LABELS[stages[a]!.role]} and ${TEAM_ROLE_LABELS[stages[b]!.role]} name the same files. Put them in different waves.`,
+        );
+      }
       if (request.preflight !== null) await this.checkPreflight(target, request.preflight);
       const assessment = await this.assess(target, task);
       const terminalGroupId = await this.deps.terminalGroups
@@ -273,6 +338,7 @@ export class TeamExecutionService {
         worktree,
         stages,
         currentStage: 0,
+        runningStages: [],
         complexity: assessment.complexity,
         preflight:
           request.preflight === null
@@ -288,57 +354,128 @@ export class TeamExecutionService {
         teamExecutionId: execution.id,
         taskId: task.id,
         stages: stages.map((stage) => stage.role),
+        waves: teamWaves(stages).length,
       });
-      return this.launch(execution, 0);
+      return this.launchWave(execution, teamWaves(stages)[0]!);
     });
   }
 
   // User decisions (FR-011, FR-013) --------------------------------------------
 
-  continue(rawTarget: ContextTarget, id: string, rawAction: unknown): Promise<TeamExecution> {
+  /**
+   * The user's decision. Without a stage index it applies to the whole paused team, as
+   * before waves; with one, to that member of the current wave, also while the team runs
+   * (SDD-028).
+   */
+  continue(
+    rawTarget: ContextTarget,
+    id: string,
+    rawAction: unknown,
+    rawStageIndex?: unknown,
+  ): Promise<TeamExecution> {
     return this.exclusive(async () => {
       const action: TeamContinueAction = parseInput(TeamContinueActionSchema, rawAction);
+      const stageIndex =
+        rawStageIndex === undefined ? undefined : parseInput(TeamStageIndexSchema, rawStageIndex);
       const execution = await this.owned(rawTarget, id);
+      if (stageIndex !== undefined) return this.continueStage(execution, action, stageIndex);
       if (execution.status !== 'PAUSED') throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
-      const index = execution.currentStage;
+      const wave = currentWaveStages(execution);
       // Paused after the last member: only the Preflight step is left.
-      if (index === null) {
+      if (wave.length === 0) {
         if (action === 'retry' && execution.preflight !== null) return this.runPreflight(execution);
         return this.complete({
           ...execution,
           preflight: execution.preflight && { ...execution.preflight, result: 'not-run' },
         });
       }
-      const stage = execution.stages[index]!;
+      const stageAt = (index: number) => execution.stages[index]!;
+      const unsuccessful = wave.filter(
+        (index) => UNSUCCESSFUL.includes(stageAt(index).status) && !isDone(stageAt(index)),
+      );
+      const pending = wave.filter((index) => stageAt(index).status === 'PENDING');
       switch (action) {
-        case 'retry':
-          if (stage.status === 'PENDING' || stage.status === 'SUCCEEDED') {
-            throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
-          }
-          return this.launch(execution, index);
-        case 'skip':
-          return this.advance(this.withStage(execution, index, { status: 'SKIPPED' }), index);
-        case 'next':
-          // A pending member starts; an ended one (e.g. untracked) is taken as finished.
-          if (stage.status === 'PENDING') return this.launch(execution, index);
-          return this.advance(execution, index);
+        case 'retry': {
+          const index = unsuccessful[0];
+          if (index === undefined) throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+          return this.decide(await this.startStage(this.resumed(execution), index));
+        }
+        case 'skip': {
+          const index = [...unsuccessful, ...pending].sort((a, b) => a - b)[0];
+          if (index === undefined) throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+          return this.decide(
+            this.withStage(execution, index, { status: 'SKIPPED', attention: null }),
+          );
+        }
+        case 'next': {
+          // Waiting members start; ended ones (e.g. untracked) are taken as finished.
+          if (pending.length > 0) return this.launchWave(execution, wave, pending);
+          const accepted = unsuccessful.reduce(
+            (current, index) =>
+              this.withStage(current, index, { acceptedAt: this.timestamp(), attention: null }),
+            execution,
+          );
+          return this.decide(accepted);
+        }
       }
     });
+  }
+
+  /** An action on one member of the current wave (SDD-028). */
+  private async continueStage(
+    execution: TeamExecution,
+    action: TeamContinueAction,
+    index: number,
+  ): Promise<TeamExecution> {
+    if (execution.status !== 'RUNNING' && execution.status !== 'PAUSED') {
+      throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+    }
+    // The index comes from the renderer: only a member of the current wave can be addressed.
+    if (!currentWaveStages(execution).includes(index) || index >= execution.stages.length) {
+      throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+    }
+    const stage = execution.stages[index]!;
+    switch (action) {
+      case 'retry':
+        if (!UNSUCCESSFUL.includes(stage.status)) {
+          throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+        }
+        return this.decide(await this.startStage(this.resumed(execution), index));
+      case 'skip':
+        if (stage.status === 'SUCCEEDED' || stage.status === 'SKIPPED') {
+          throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+        }
+        // A running member is stopped first (Ctrl+C); its end is then ignored.
+        if (stage.status === 'RUNNING') await this.stopRun(execution, stage);
+        this.deps.logger.info('Team stage skipped', {
+          teamExecutionId: execution.id,
+          stage: index,
+          role: stage.role,
+          wasRunning: stage.status === 'RUNNING',
+        });
+        return this.decide(
+          this.withStage(execution, index, { status: 'SKIPPED', attention: null }),
+        );
+      case 'next':
+        if (stage.status === 'PENDING') {
+          return this.decide(await this.startStage(this.resumed(execution), index));
+        }
+        if (!UNSUCCESSFUL.includes(stage.status) || isDone(stage)) {
+          throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+        }
+        return this.decide(
+          this.withStage(execution, index, { acceptedAt: this.timestamp(), attention: null }),
+        );
+    }
   }
 
   cancel(rawTarget: ContextTarget, id: string): Promise<TeamExecution> {
     return this.exclusive(async () => {
       const execution = await this.owned(rawTarget, id);
       if (!isActive(execution)) throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
-      const index = execution.currentStage;
-      const running = index === null ? null : execution.stages[index]!;
-      if (running?.status === 'RUNNING') {
-        const runId = running.executionIds.at(-1)!;
-        await this.deps.runs
-          .cancel(targetOf(execution), runId)
-          .catch((error: unknown) =>
-            this.deps.logger.debug('Team stage cancel skipped', { error: describeError(error) }),
-          );
+      // Every running member of the wave is stopped (SDD-028).
+      for (const stage of execution.stages) {
+        if (stage.status === 'RUNNING') await this.stopRun(execution, stage);
       }
       if (execution.status === 'CHECKING' && execution.preflight?.jobId) {
         await this.deps.jobs.cancel(execution.preflight.jobId).catch(() => undefined);
@@ -348,15 +485,79 @@ export class TeamExecutionService {
         status: 'CANCELLED',
         pause: null,
         pauseDetail: null,
-        stages: execution.stages.map((stage) =>
-          stage.status === 'PENDING' ? { ...stage, status: 'CANCELLED' } : stage,
-        ),
+        stages: execution.stages.map((stage) => ({
+          ...stage,
+          status: stage.status === 'PENDING' ? 'CANCELLED' : stage.status,
+          attention: null,
+        })),
         preflight: execution.preflight && {
           ...execution.preflight,
           result: execution.preflight.result === 'running' ? 'not-run' : execution.preflight.result,
         },
         finishedAt: this.timestamp(),
       });
+    });
+  }
+
+  // Agents console (SDD-028) ----------------------------------------------------
+
+  /** Active team executions of every project and workspace, oldest first (desktop only). */
+  active(): Promise<TeamExecution[]> {
+    return this.deps.store.listActive();
+  }
+
+  /** The user opened a member: its "unseen" attention ends and "quiet" starts over. */
+  markSeen(rawTarget: ContextTarget, id: string, rawStageIndex: unknown): Promise<TeamExecution> {
+    return this.exclusive(async () => {
+      const index = parseInput(TeamStageIndexSchema, rawStageIndex);
+      const execution = await this.owned(rawTarget, id);
+      const stage = execution.stages[index];
+      if (stage === undefined) throw new AtlasError('TEAM_EXECUTION_INVALID_STATE');
+      const now = this.deps.now();
+      if (
+        (stage.attention ?? null) === null &&
+        now.getTime() - latestTime(stage.seenAt) < SEEN_THROTTLE_MS
+      ) {
+        return execution;
+      }
+      return this.save(
+        this.withStage(execution, index, { seenAt: now.toISOString(), attention: null }),
+      );
+    });
+  }
+
+  /** When a member asks for attention; the default when unset or unreadable (SDD-028 Q3). */
+  async preferences(): Promise<TeamPreferences> {
+    try {
+      const text = await this.deps.settings.get(TEAM_PREFERENCES_KEY);
+      if (text == null) return DEFAULT_TEAM_PREFERENCES;
+      const parsed = TeamPreferencesSchema.safeParse(JSON.parse(text));
+      return parsed.success ? parsed.data : DEFAULT_TEAM_PREFERENCES;
+    } catch {
+      return DEFAULT_TEAM_PREFERENCES;
+    }
+  }
+
+  async setPreferences(input: unknown): Promise<TeamPreferences> {
+    const preferences = parseInput(TeamPreferencesSchema, input);
+    await this.deps.settings.set(TEAM_PREFERENCES_KEY, JSON.stringify(preferences));
+    this.deps.logger.info('Team preferences changed', preferences);
+    return preferences;
+  }
+
+  /**
+   * Flags members of current waves that need the user (SDD-028): running and quiet for N
+   * minutes, or ended and not opened or reviewed for N minutes. One notification per
+   * attention episode, only while the team runs: a paused team already asked for a decision.
+   * Saves only executions whose attention changed.
+   */
+  checkAttention(): Promise<void> {
+    return this.exclusive(async () => {
+      const { attentionMinutes } = await this.preferences();
+      const thresholdMs = attentionMinutes * MINUTE_MS;
+      for (const execution of await this.deps.store.listActive()) {
+        await this.refreshAttention(execution, thresholdMs, attentionMinutes);
+      }
     });
   }
 
@@ -380,12 +581,17 @@ export class TeamExecutionService {
     if (run.status !== 'UNTRACKED' || !this.stageRuns.has(run.id)) return Promise.resolve();
     return this.exclusive(async () => {
       const found = await this.findStage(run);
-      if (found === null || found.execution.stages[found.index]!.status !== 'RUNNING') return;
-      const paused = this.withStage(found.execution, found.index, {
+      if (found === null || !this.isLatestRun(found, run.id)) return;
+      const updated = this.withStage(found.execution, found.index, {
         status: 'UNTRACKED',
         exitCode: null,
       });
-      await this.pause(paused, 'stage-untracked', null);
+      if (updated.status === 'CANCELLED') {
+        await this.save(updated);
+        return;
+      }
+      // Siblings may still run: the wave decides once every member ended (SDD-028).
+      await this.decide(updated);
     });
   }
 
@@ -393,7 +599,7 @@ export class TeamExecutionService {
   stageSettled(run: TaskExecution): Promise<void> {
     return this.exclusive(async () => {
       const found = await this.findStage(run);
-      if (found === null || found.execution.stages[found.index]!.status !== 'RUNNING') return;
+      if (found === null || !this.isLatestRun(found, run.id)) return;
       const { index } = found;
       const status = STAGE_STATUS_OF_EXECUTION[run.status] ?? 'FAILED';
       const evidence = await this.evidence(found.execution, run.aiSessionId);
@@ -401,22 +607,14 @@ export class TeamExecutionService {
         status,
         exitCode: run.exitCode,
         endedAt: run.endedAt,
+        attention: null,
         ...evidence,
       });
       if (execution.status === 'CANCELLED') {
         await this.save(execution);
         return;
       }
-      switch (status) {
-        case 'SUCCEEDED':
-          await this.advance(execution, index);
-          return;
-        case 'FAILED':
-          await this.pause(execution, 'stage-failed', `Exit code ${run.exitCode ?? 'unknown'}.`);
-          return;
-        default:
-          await this.pause(execution, 'stage-interrupted', null);
-      }
+      await this.decide(execution);
     });
   }
 
@@ -440,7 +638,8 @@ export class TeamExecutionService {
 
   /**
    * After a restart nothing of a team can still run (its stages were interrupted with
-   * their terminals): active teams wait for the user. Nothing is rerun automatically.
+   * their terminals): active teams wait for the user. Nothing is rerun automatically, and
+   * no attention notification is sent for them.
    */
   recover(): Promise<void> {
     return this.exclusive(async () => {
@@ -449,20 +648,22 @@ export class TeamExecutionService {
           this.stageRuns.add(runId);
         }
         if (execution.status === 'PAUSED') continue;
-        const index = execution.currentStage;
-        const paused =
-          index !== null && execution.stages[index]!.status === 'RUNNING'
-            ? this.withStage(execution, index, { status: 'INTERRUPTED' })
-            : {
-                ...execution,
-                preflight: execution.preflight && {
-                  ...execution.preflight,
-                  result:
-                    execution.preflight.result === 'running'
-                      ? ('not-run' as const)
-                      : execution.preflight.result,
-                },
-              };
+        // Every running member of the wave was interrupted (SDD-028).
+        const paused: TeamExecution = {
+          ...execution,
+          stages: execution.stages.map((stage) =>
+            stage.status === 'RUNNING'
+              ? { ...stage, status: 'INTERRUPTED' as const, attention: null }
+              : stage,
+          ),
+          preflight: execution.preflight && {
+            ...execution.preflight,
+            result:
+              execution.preflight.result === 'running'
+                ? ('not-run' as const)
+                : execution.preflight.result,
+          },
+        };
         await this.pause(paused, 'engine-restart', null, { notify: false });
       }
     });
@@ -487,18 +688,47 @@ export class TeamExecutionService {
     });
   }
 
-  /** Starts a member in a new terminal through the Task Execution Hub (FR-007, FR-008). */
-  private async launch(execution: TeamExecution, index: number): Promise<TeamExecution> {
-    const target = await this.workTarget(execution);
-    const task = await this.deps.context.getTask(target, execution.taskId);
+  /**
+   * Starts the members of a wave (all of it, or `only` those still waiting) one after
+   * another, inside the exclusive queue: each launch creates a task execution and a
+   * terminal (SDD-028). A member that cannot start does not keep the others from starting.
+   */
+  private async launchWave(
+    execution: TeamExecution,
+    wave: number[],
+    only: number[] = wave,
+  ): Promise<TeamExecution> {
+    let current: TeamExecution = {
+      ...this.resumed(execution),
+      runningStages: wave,
+      currentStage: wave[0]!,
+    };
+    for (const index of only) {
+      // Saved after each launch: a run that ends at once finds its stage.
+      current = await this.save(await this.startStage(current, index));
+    }
+    return this.decide(current);
+  }
+
+  /**
+   * Starts one member in a new terminal through the Task Execution Hub (FR-007, FR-008). Not
+   * saved: the caller decides the wave. A launch failure marks the stage FAILED with a safe
+   * detail.
+   */
+  private async startStage(execution: TeamExecution, index: number): Promise<TeamExecution> {
     const stage = execution.stages[index]!;
-    // The user may have removed the group: the member then opens like any terminal.
-    const groupId =
-      execution.terminalGroupId !== null &&
-      (await this.deps.terminalGroups.exists(execution.terminalGroupId).catch(() => false))
-        ? execution.terminalGroupId
-        : undefined;
     try {
+      const target = await this.workTarget(execution);
+      const task = await this.deps.context.getTask(target, execution.taskId);
+      // The user may have removed the group: the member then opens like any terminal.
+      const groupId =
+        execution.terminalGroupId !== null &&
+        (await this.deps.terminalGroups.exists(execution.terminalGroupId).catch(() => false))
+          ? execution.terminalGroupId
+          : undefined;
+      const wave = currentWaveStages(execution);
+      const first = Math.min(...wave, index);
+      const teamRunIds = new Set(execution.stages.flatMap((item) => item.executionIds));
       const run = await this.deps.runs.execute(
         {
           requestId: this.deps.generateId(),
@@ -511,61 +741,154 @@ export class TeamExecutionService {
             task,
             stages: execution.stages,
             index,
-            previous: execution.stages.slice(0, index).filter((item) => item.status !== 'PENDING'),
+            // Only earlier waves hand off; members of this wave work alongside (SDD-028).
+            previous: execution.stages.slice(0, first).filter((item) => item.status !== 'PENDING'),
+            alongside: wave
+              .filter((other) => other !== index)
+              .map((other) => ({
+                role: execution.stages[other]!.role,
+                files: briefFiles(execution.stages[other]!.brief),
+              })),
           }),
           agentRole: TEAM_ROLE_CONTEXT[stage.role],
         },
         {
           ...(groupId === undefined ? {} : { groupId }),
           ...(execution.worktree ? { directory: execution.worktree.path } : {}),
+          // Members of this team run the same task side by side (SDD-028); any other active
+          // run of the task (e.g. started by hand while the team was paused) still blocks.
+          allowActive: (active) => teamRunIds.has(active.id),
         },
       );
       this.stageRuns.add(run.id);
-      const started = this.withStage(
-        { ...execution, status: 'RUNNING', pause: null, pauseDetail: null, currentStage: index },
-        index,
-        {
-          status: run.status === 'UNTRACKED' ? 'UNTRACKED' : 'RUNNING',
-          executionIds: [...stage.executionIds, run.id],
-          sessionIds: [...stage.sessionIds, run.aiSessionId],
-          terminalId: run.terminalId,
-          exitCode: null,
-          startedAt: run.createdAt,
-          endedAt: null,
-        },
-      );
       this.deps.logger.info('Team stage started', {
         teamExecutionId: execution.id,
         stage: index,
         role: stage.role,
+        wave: stage.wave ?? null,
         executionId: run.id,
       });
-      if (run.status === 'UNTRACKED') return this.pause(started, 'stage-untracked', null);
-      return this.save(started);
+      return this.withStage(execution, index, {
+        status: run.status === 'UNTRACKED' ? 'UNTRACKED' : 'RUNNING',
+        executionIds: [...stage.executionIds, run.id],
+        sessionIds: [...stage.sessionIds, run.aiSessionId],
+        terminalId: run.terminalId,
+        exitCode: null,
+        startedAt: run.createdAt,
+        endedAt: null,
+        launchError: null,
+        acceptedAt: null,
+        attention: null,
+      });
     } catch (error) {
       this.deps.logger.warn('Team stage could not start', {
         teamExecutionId: execution.id,
         stage: index,
+        role: stage.role,
         error: describeError(error),
       });
-      const detail =
-        error instanceof AtlasError ? error.userMessage : 'The member could not start.';
-      return this.pause(
-        this.withStage({ ...execution, currentStage: index }, index, { status: 'FAILED' }),
-        'launch-failed',
-        detail,
-      );
+      return this.withStage(execution, index, {
+        status: 'FAILED',
+        launchError:
+          error instanceof AtlasError ? error.userMessage : 'The member could not start.',
+        acceptedAt: null,
+        attention: null,
+      });
     }
   }
 
-  /** The member at `index` ended (or was skipped): the next one, or the end of the team. */
-  private async advance(execution: TeamExecution, index: number): Promise<TeamExecution> {
-    const next = index + 1;
-    if (next >= execution.stages.length) return this.finishStages(execution);
-    if (execution.advance === 'manual') {
-      return this.pause({ ...execution, currentStage: next }, 'manual-advance', null);
+  /**
+   * The wave decision (SDD-028), run after every change of a member: while a member runs
+   * the team keeps running; once none does, the next wave starts when every member is done,
+   * and the team pauses once otherwise (Q1).
+   */
+  private async decide(execution: TeamExecution): Promise<TeamExecution> {
+    const wave = currentWaveStages(execution);
+    // No current wave: nothing to decide (never restart the team from its first wave).
+    if (wave.length === 0) return this.save(execution);
+    const stages = wave.map((index) => ({ index, stage: execution.stages[index]! }));
+    if (stages.some(({ stage }) => stage.status === 'RUNNING')) {
+      return this.save({ ...execution, status: 'RUNNING', pause: null, pauseDetail: null });
     }
-    return this.launch(execution, next);
+    const blocking = stages.filter(({ stage }) => !isDone(stage));
+    if (blocking.length === 0) return this.advance(execution, wave);
+    const failed = blocking.find(({ stage }) => stage.status !== 'PENDING');
+    if (failed === undefined) {
+      // Only waiting members are left (manual advance): nothing changed for the user.
+      if (execution.status === 'PAUSED' && execution.pause === 'manual-advance') {
+        return this.save(execution);
+      }
+      return this.pause(execution, 'manual-advance', null, { stage: blocking[0]!.index });
+    }
+    const { reason, detail } = this.pauseCause(failed.stage);
+    const others = blocking.filter(({ stage }) => stage.status !== 'PENDING').length - 1;
+    const more = others > 0 ? `${others + 1} members need a decision.` : null;
+    this.deps.logger.info('Team wave ended', {
+      teamExecutionId: execution.id,
+      stages: wave,
+      pause: reason,
+      blocking: others + 1,
+    });
+    return this.pause(execution, reason, [detail, more].filter(Boolean).join(' ') || null, {
+      stage: failed.index,
+    });
+  }
+
+  private pauseCause(stage: TeamStage): { reason: TeamPauseReason; detail: string | null } {
+    if ((stage.launchError ?? null) !== null) {
+      return { reason: 'launch-failed', detail: stage.launchError! };
+    }
+    switch (stage.status) {
+      case 'FAILED':
+        return { reason: 'stage-failed', detail: `Exit code ${stage.exitCode ?? 'unknown'}.` };
+      case 'UNTRACKED':
+        return { reason: 'stage-untracked', detail: null };
+      default:
+        return { reason: 'stage-interrupted', detail: null };
+    }
+  }
+
+  /** Every member of `wave` is done: the next wave, or the end of the team. */
+  private async advance(execution: TeamExecution, wave: number[]): Promise<TeamExecution> {
+    const last = Math.max(-1, ...wave);
+    const next = teamWaves(execution.stages).find((group) => group[0]! > last);
+    if (next === undefined) return this.finishStages(execution);
+    this.deps.logger.info('Team wave ended', {
+      teamExecutionId: execution.id,
+      stages: wave,
+      next: next,
+    });
+    if (execution.advance === 'manual') {
+      return this.pause(
+        { ...execution, currentStage: next[0]!, runningStages: next },
+        'manual-advance',
+        null,
+        { stage: next[0]! },
+      );
+    }
+    return this.launchWave(execution, next);
+  }
+
+  /** The team runs again after a decision. */
+  private resumed(execution: TeamExecution): TeamExecution {
+    return { ...execution, status: 'RUNNING', pause: null, pauseDetail: null };
+  }
+
+  /** Stops a running member with Ctrl+C; a failure is only logged. */
+  private async stopRun(execution: TeamExecution, stage: TeamStage): Promise<void> {
+    const runId = stage.executionIds.at(-1);
+    if (runId === undefined) return;
+    await this.deps.runs
+      .cancel(targetOf(execution), runId)
+      .catch((error: unknown) =>
+        this.deps.logger.debug('Team stage cancel skipped', { error: describeError(error) }),
+      );
+  }
+
+  /** Only the latest run of a running stage changes it; older runs were replaced. */
+  private isLatestRun(found: { execution: TeamExecution; index: number }, runId: string): boolean {
+    const stage = found.execution.stages[found.index]!;
+    return stage.status === 'RUNNING' && stage.executionIds.at(-1) === runId;
   }
 
   /** Every member ended: what Git shows changed, then Preflight when it was approved. */
@@ -590,6 +913,7 @@ export class TeamExecutionService {
     const summarized: TeamExecution = {
       ...execution,
       currentStage: null,
+      runningStages: [],
       summary: { ...evidence, usage },
     };
     if (summarized.preflight !== null) return this.runPreflight(summarized);
@@ -615,6 +939,7 @@ export class TeamExecutionService {
         pause: null,
         pauseDetail: null,
         currentStage: null,
+        runningStages: [],
         preflight: { ...preflight, jobId: job.id, result: 'running' },
       });
     } catch (error) {
@@ -639,6 +964,8 @@ export class TeamExecutionService {
       pause: null,
       pauseDetail: null,
       currentStage: null,
+      runningStages: [],
+      stages: execution.stages.map((stage) => ({ ...stage, attention: null })),
       finishedAt: this.timestamp(),
     });
     await this.notify(
@@ -650,11 +977,12 @@ export class TeamExecutionService {
     return completed;
   }
 
+  /** `stage` is the member the user must look at; the notification names it and opens it. */
   private async pause(
     execution: TeamExecution,
     reason: TeamPauseReason,
     detail: string | null,
-    { notify = true }: { notify?: boolean } = {},
+    { notify = true, stage }: { notify?: boolean; stage?: number } = {},
   ): Promise<TeamExecution> {
     const paused = await this.save({
       ...execution,
@@ -663,11 +991,13 @@ export class TeamExecutionService {
       pauseDetail: detail,
     });
     if (notify) {
+      const member = paused.stages[stage ?? paused.currentStage ?? -1];
       await this.notify(
         paused,
         reason === 'manual-advance' ? 'INFO' : 'ACTION_REQUIRED',
         'ATLAS team needs your decision',
-        `${PAUSE_MESSAGES[reason]}. Open the task to continue, retry or cancel.`,
+        `${PAUSE_MESSAGES[reason]}${member ? ` (${TEAM_ROLE_LABELS[member.role]})` : ''}. Open the task to continue, retry or cancel.`,
+        { stage },
       );
     }
     return paused;
@@ -678,11 +1008,15 @@ export class TeamExecutionService {
     type: CreateNotificationInput['type'],
     title: string,
     text: string,
+    options: { stage?: number } = {},
   ): Promise<void> {
     try {
       const target = await this.deps.resolveContextTarget(targetOf(execution));
       const task = await this.deps.context.getTask(target, execution.taskId);
+      const named = options.stage === undefined ? undefined : execution.stages[options.stage];
+      // A member that never started has no terminal: the latest member that ran is opened.
       const stage =
+        (named?.executionIds.length ? named : undefined) ??
         execution.stages[execution.currentStage ?? -1] ??
         [...execution.stages].reverse().find((item) => item.executionIds.length > 0);
       const runId = stage?.executionIds.at(-1);
@@ -709,6 +1043,109 @@ export class TeamExecutionService {
       });
     } catch (error) {
       this.deps.logger.warn('Team notification failed', { error: describeError(error) });
+    }
+  }
+
+  /** Recomputes the attention of the members of one execution; saves only on change. */
+  private async refreshAttention(
+    execution: TeamExecution,
+    thresholdMs: number,
+    minutes: number,
+  ): Promise<void> {
+    const now = this.deps.now();
+    const wave = currentWaveStages(execution);
+    let changed = false;
+    const raised: number[] = [];
+    const stages = execution.stages.map((stage, index) => {
+      const current = stage.attention ?? null;
+      const computed = wave.includes(index) ? this.attentionOf(stage, now, thresholdMs) : null;
+      let next: TeamStageAttention | null;
+      if (computed === null) next = null;
+      else if (current !== null && current.reason === computed.reason) next = current;
+      else next = { ...computed, notifiedAt: null };
+      // One notification per episode, while the team runs (a pause already asked).
+      if (next !== null && next.notifiedAt === null && execution.status === 'RUNNING') {
+        next = { ...next, notifiedAt: now.toISOString() };
+        raised.push(index);
+      }
+      if (next !== current) changed = true;
+      return next === current ? stage : { ...stage, attention: next };
+    });
+    if (!changed) return;
+    const saved = await this.save({ ...execution, stages });
+    for (const index of raised) {
+      const stage = saved.stages[index]!;
+      this.deps.logger.info('Team attention raised', {
+        teamExecutionId: saved.id,
+        stage: index,
+        role: stage.role,
+        reason: stage.attention!.reason,
+      });
+      await this.notifyAttention(saved, index, minutes);
+    }
+  }
+
+  /** Whether a member of the current wave needs the user now (SDD-028 B). */
+  private attentionOf(
+    stage: TeamStage,
+    now: Date,
+    thresholdMs: number,
+  ): Omit<TeamStageAttention, 'notifiedAt'> | null {
+    const elapsed = (since: number) => now.getTime() - since >= thresholdMs;
+    if (stage.status === 'RUNNING') {
+      const output =
+        stage.terminalId === null ? null : this.deps.terminals.lastOutputAt(stage.terminalId);
+      const since = latestTime(output, stage.startedAt, stage.seenAt);
+      if (!Number.isFinite(since) || !elapsed(since)) return null;
+      return { reason: 'quiet', since: new Date(since).toISOString() };
+    }
+    // A member the user took as finished needs nothing more.
+    if (!ENDED.includes(stage.status) || (stage.acceptedAt ?? null) !== null) return null;
+    const ended = latestTime(stage.endedAt ?? stage.startedAt);
+    if (!Number.isFinite(ended)) return null;
+    // Opened or reviewed since it ended: nothing left to see.
+    const reviewed =
+      stage.terminalId === null ? null : this.deps.terminals.reviewedAt(stage.terminalId);
+    if (latestTime(stage.seenAt, reviewed) >= ended) return null;
+    if (!elapsed(ended)) return null;
+    return { reason: 'unseen', since: new Date(ended).toISOString() };
+  }
+
+  /** "An agent needs your attention", naming the member; never terminal output (SDD-028 Q6). */
+  private async notifyAttention(
+    execution: TeamExecution,
+    index: number,
+    minutes: number,
+  ): Promise<void> {
+    const stage = execution.stages[index]!;
+    try {
+      const target = await this.deps.resolveContextTarget(targetOf(execution));
+      const task = await this.deps.context.getTask(target, execution.taskId);
+      const unit = minutes === 1 ? 'minute' : 'minutes';
+      const what =
+        stage.attention?.reason === 'quiet'
+          ? `has printed nothing for ${minutes} ${unit}`
+          : `ended ${minutes} ${unit} ago and was not opened`;
+      await this.deps.publishNotification({
+        type: 'ACTION_REQUIRED',
+        category: 'AGENT',
+        title: 'An agent needs your attention',
+        message: truncate(
+          `The ${TEAM_ROLE_LABELS[stage.role]} of “${task.title}” ${what}.`,
+          NOTIFICATION_MESSAGE_MAX,
+        ),
+        projectId: execution.projectId,
+        sourceName: target.label,
+        taskId: execution.id,
+        action: { type: 'agents-console', teamExecutionId: execution.id, stageIndex: index },
+        dedupeKey: `team-attention:${execution.id}:${index}:${stage.executionIds.length}`,
+      });
+    } catch (error) {
+      this.deps.logger.warn('Team attention notification failed', {
+        teamExecutionId: execution.id,
+        stage: index,
+        error: describeError(error),
+      });
     }
   }
 

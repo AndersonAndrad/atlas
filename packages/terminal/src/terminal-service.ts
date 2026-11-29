@@ -112,6 +112,8 @@ interface RuntimeSession {
   cwdTimer: ReturnType<typeof setTimeout> | undefined;
   exited: Promise<void>;
   markExited: () => void;
+  /** When output was last delivered (SDD-028 attention); in memory only. */
+  lastOutputAt?: Date;
 }
 
 /**
@@ -234,6 +236,11 @@ export class TerminalService {
       runtime.cwdCheckPending = true;
       this.scheduleCwdCheck(runtime);
     }
+  }
+
+  /** When the terminal last printed output; null when never or unknown (SDD-028). */
+  lastOutputAt(id: string): Date | null {
+    return this.runtimes.get(id)?.lastOutputAt ?? null;
   }
 
   resize(id: string, columns: number, rows: number): void {
@@ -401,16 +408,17 @@ export class TerminalService {
   /**
    * Attaches a view: the subscriber starts receiving output, and gets a snapshot
    * of the current screen. Output with `seq` up to the returned value is already
-   * contained in the snapshot.
+   * contained in the snapshot. Without a size the view follows the session's size and
+   * the PTY is not resized (SDD-028).
    */
   async attach(
     id: string,
     subscriberId: string,
-    columns: number,
-    rows: number,
+    columns?: number,
+    rows?: number,
   ): Promise<TerminalAttachment> {
     const runtime = this.getRuntime(id);
-    this.applyResize(runtime, columns, rows);
+    if (columns !== undefined && rows !== undefined) this.applyResize(runtime, columns, rows);
     this.flush(runtime);
     runtime.subscribers.set(subscriberId, { unacknowledged: 0 });
 
@@ -541,6 +549,7 @@ export class TerminalService {
     const data = runtime.pending;
     runtime.pending = '';
     runtime.seq += 1;
+    runtime.lastOutputAt = this.deps.clock.now();
     runtime.mirror?.write(data);
     const event: TerminalEvent = {
       type: 'output',
@@ -625,6 +634,8 @@ export class TerminalService {
     session.rows = rows;
     runtime.mirror?.resize(columns, rows);
     if (session.status === 'RUNNING') runtime.pty?.resize(columns, rows);
+    // Views that follow the session's size resize their screen to match (SDD-028).
+    this.emit({ type: 'session', session: copySession(session) });
   }
 
   private async chooseShell(shellId: string | undefined): Promise<ShellOption> {

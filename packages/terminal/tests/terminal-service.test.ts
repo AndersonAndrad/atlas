@@ -552,6 +552,38 @@ describe('TerminalService', () => {
       expect(service.getById(session.id)).toMatchObject({ columns: 120, rows: 40 });
     });
 
+    it('attaches a following view without resizing the PTY (SDD-028)', async () => {
+      const session = await service.create({ projectId: PROJECT_A });
+      await service.attach(session.id, 'pane', 120, 40);
+      const attachment = await service.attach(session.id, 'tile');
+      expect(spawner.last().resizes).toEqual([[120, 40]]);
+      expect(attachment.session).toMatchObject({ columns: 120, rows: 40 });
+    });
+
+    it('publishes the new size so following views can match it (SDD-028)', async () => {
+      const session = await service.create({ projectId: PROJECT_A });
+      events = [];
+      service.resize(session.id, 100, 30);
+      service.resize(session.id, 100, 30);
+      const sizes = events
+        .filter((entry) => entry.event.type === 'session')
+        .map((entry) => {
+          const event = entry.event as Extract<TerminalEvent, { type: 'session' }>;
+          return [event.session.columns, event.session.rows];
+        });
+      expect(sizes).toEqual([[100, 30]]);
+    });
+
+    it('records when a terminal last printed output (SDD-028)', async () => {
+      const session = await service.create({ projectId: PROJECT_A });
+      expect(service.lastOutputAt(session.id)).toBeNull();
+      spawner.last().emit('hello');
+      await vi.waitFor(() =>
+        expect(service.lastOutputAt(session.id)).toEqual(new Date('2026-10-19T12:00:00.000Z')),
+      );
+      expect(service.lastOutputAt('unknown')).toBeNull();
+    });
+
     it('clears the mirrored scrollback', async () => {
       const session = await service.create({ projectId: PROJECT_A });
       spawner.last().emit('secret output');

@@ -1,6 +1,7 @@
 import {
   TEAM_REQUEST_ANSWERS_MAX,
   TEAM_ROLE_LABELS,
+  TEAM_WAVE_ORDER_MESSAGE,
   type TeamAdvanceMode,
   type TeamRequest,
   type TeamRequestOptions,
@@ -22,6 +23,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { instanceOptions, instanceValue, parseInstance } from '../format';
+import { WAVE_CHOICES, WAVE_ALONE, checkPlanWaves, parseWaveValue, waveValue } from '../plan-waves';
 
 /**
  * The leader's plan (PLAN-066): how many agents and what each does. The user picks the AI
@@ -45,6 +47,13 @@ export function TeamPlanView({
   );
   const [kept, setKept] = useState<Set<string>>(() => new Set(plan.agents.map((a) => a.key)));
   const [advance, setAdvance] = useState<TeamAdvanceMode>('automatic');
+  // The user's waves (SDD-028); an agent absent here keeps the leader's wave.
+  const [waves, setWaves] = useState<Record<string, number | null>>({});
+  const waveCheck = useMemo(() => checkPlanWaves(plan, kept, waves), [plan, kept, waves]);
+  // As the Engine reads it: only waves of kept agents are sent.
+  const wavesChosen = plan.agents.some((agent) => kept.has(agent.key) && agent.key in waves);
+  // The Engine refuses the user's grouping when it breaks a rule; the leader's is fixed by it.
+  const wavesBlocked = wavesChosen && (!waveCheck.ordered || waveCheck.overlaps.length > 0);
   // Worktrees (PLAN-067): isolated by default in Git projects (Q3); a request that already
   // has one keeps it.
   const git = options?.git ?? null;
@@ -80,7 +89,11 @@ export function TeamPlanView({
           advance,
           agents: plan.agents
             .filter((agent) => kept.has(agent.key))
-            .map((agent) => ({ key: agent.key, ...parseInstance(instances[agent.key]!) })),
+            .map((agent) => ({
+              key: agent.key,
+              ...parseInstance(instances[agent.key]!),
+              ...(agent.key in waves ? { wave: waves[agent.key]! } : {}),
+            })),
           worktree: isolated
             ? {
                 ...(hasWorktree || baseBranch === '' ? {} : { baseBranch }),
@@ -169,6 +182,28 @@ export function TeamPlanView({
                     ))}
                   </SelectContent>
                 </Select>
+                <Select
+                  value={waveValue(agent.key in waves ? waves[agent.key] : agent.wave)}
+                  disabled={busy || !included}
+                  onValueChange={(value) =>
+                    setWaves((current) => ({ ...current, [agent.key]: parseWaveValue(value) }))
+                  }
+                >
+                  <SelectTrigger
+                    className="h-8 w-full sm:w-32"
+                    aria-label={`When agent ${index + 1} runs`}
+                    data-testid="team-plan-wave"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {WAVE_CHOICES.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {value === WAVE_ALONE ? 'Alone' : `Wave ${value}`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               {!included && (
                 <p className="text-muted-foreground text-xs">
@@ -206,6 +241,24 @@ export function TeamPlanView({
           );
         })}
       </ol>
+
+      {(!waveCheck.ordered || waveCheck.overlaps.length > 0) && (
+        <Alert
+          variant={wavesBlocked ? 'destructive' : 'default'}
+          role={wavesBlocked ? 'alert' : 'status'}
+          data-testid="team-plan-wave-warning"
+        >
+          <AlertDescription>
+            <ul className="list-disc pl-4 text-xs">
+              {!waveCheck.ordered && <li>{TEAM_WAVE_ORDER_MESSAGE}</li>}
+              {waveCheck.overlaps.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+              {!wavesBlocked && <li>ATLAS runs these agents one after the other.</li>}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
 
       {plan.risks.length > 0 && (
         <section aria-labelledby="team-plan-risks">
@@ -355,7 +408,10 @@ export function TeamPlanView({
         </Button>
         <Button
           disabled={
-            busy || preparing || (isolated && !hasWorktree && git !== null && baseBranch === '')
+            busy ||
+            preparing ||
+            wavesBlocked ||
+            (isolated && !hasWorktree && git !== null && baseBranch === '')
           }
           onClick={() => void run()}
           data-testid="team-plan-run"
@@ -365,7 +421,9 @@ export function TeamPlanView({
         </Button>
       </div>
       <p className="text-muted-foreground text-right text-xs">
-        Agents work one after another, each in its own terminal
+        {waveCheck.parallel
+          ? 'Agents of one wave work at the same time; the next agents start when the whole wave ended. Each agent has its own terminal'
+          : 'Agents work one after another, each in its own terminal'}
         {isolated && git !== null ? ' in the worktree' : ' of this project'}.
       </p>
     </div>

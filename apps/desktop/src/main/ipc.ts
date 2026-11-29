@@ -401,15 +401,23 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
   );
   handle(
     IPC_CHANNELS.attachTerminal,
-    z.tuple([TerminalIdSchema, ViewIdSchema, TerminalColumnsSchema, TerminalRowsSchema]),
+    z.tuple([
+      TerminalIdSchema,
+      ViewIdSchema,
+      TerminalColumnsSchema.optional(),
+      TerminalRowsSchema.optional(),
+    ]),
     ([id, viewId, columns, rows]) =>
-      engine.call(
-        'terminals.attach',
-        id as string,
-        viewSubscriber(viewId as string),
-        columns as number,
-        rows as number,
-      ),
+      // Without a size the view follows the session (SDD-028); undefined is not sent as null.
+      columns === undefined || rows === undefined
+        ? engine.call('terminals.attach', id as string, viewSubscriber(viewId as string))
+        : engine.call(
+            'terminals.attach',
+            id as string,
+            viewSubscriber(viewId as string),
+            columns as number,
+            rows as number,
+          ),
   );
   handle(IPC_CHANNELS.detachTerminal, z.tuple([TerminalIdSchema, ViewIdSchema]), ([id, viewId]) =>
     engine.call('terminals.detach', id as string, viewSubscriber(viewId as string)),
@@ -509,6 +517,10 @@ export function registerIpcHandlers(deps: IpcDependencies): () => void {
     [IPC_CHANNELS.aiContinueTeamExecution, 'ai.continueTeamExecution'],
     [IPC_CHANNELS.aiCancelTeamExecution, 'ai.cancelTeamExecution'],
     [IPC_CHANNELS.aiReviewTeamExecution, 'ai.reviewTeamExecution'],
+    [IPC_CHANNELS.aiMarkTeamStageSeen, 'ai.markTeamStageSeen'],
+    [IPC_CHANNELS.aiActiveTeamExecutions, 'ai.activeTeamExecutions'],
+    [IPC_CHANNELS.aiTeamPreferences, 'team.getPreferences'],
+    [IPC_CHANNELS.aiSetTeamPreferences, 'team.setPreferences'],
     [IPC_CHANNELS.teamRequestsOptions, 'teamRequests.options'],
     [IPC_CHANNELS.teamRequestsList, 'teamRequests.list'],
     [IPC_CHANNELS.teamRequestsCreate, 'teamRequests.create'],

@@ -54,6 +54,40 @@ export const TEAM_ROLE_ORDER: readonly TeamRole[] = TEAM_ROLES;
 
 export const TEAM_STAGES_MAX = 6;
 
+/** Members with the same wave run at the same time (SDD-028); at most one wave per member. */
+export const TEAM_WAVE_MAX = TEAM_STAGES_MAX;
+export const TeamWaveSchema = z.number().int().min(1).max(TEAM_WAVE_MAX);
+
+/** A stage of a team addressed by a user action (SDD-028). */
+export const TeamStageIndexSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(TEAM_STAGES_MAX - 1);
+
+/**
+ * Explicit waves must be non-decreasing in stage order and the members of one wave must be
+ * next to each other; members without a wave run alone (SDD-028).
+ */
+export function wavesAreContiguous(waves: readonly (number | null | undefined)[]): boolean {
+  let last = 0;
+  const closed = new Set<number>();
+  let previous: number | null = null;
+  for (const wave of waves) {
+    const value = wave ?? null;
+    if (previous !== null && value !== previous) closed.add(previous);
+    if (value !== null) {
+      if (value < last || closed.has(value)) return false;
+      last = value;
+    }
+    previous = value;
+  }
+  return true;
+}
+
+export const TEAM_WAVE_ORDER_MESSAGE =
+  'Members of one wave must be next to each other, in wave order.';
+
 export const TASK_DISCIPLINES = [
   'architecture',
   'backend',
@@ -150,6 +184,8 @@ export const TeamStagePlanSchema = z.strictObject({
   provider: z.enum(AI_PROVIDERS),
   profileId: Id.optional(),
   brief: z.string().trim().min(1).max(TEAM_STAGE_BRIEF_MAX).optional(),
+  /** Members with the same wave run at the same time (SDD-028); absent: the member runs alone. */
+  wave: TeamWaveSchema.optional(),
 });
 
 /** The user's approval of a plan, as reviewed in the preview (FR-005, FR-006). */
@@ -165,6 +201,10 @@ export const ApproveTeamPlanSchema = z.strictObject({
     .refine(
       (stages) => new Set(stages.map((stage) => stage.role)).size === stages.length,
       'Each role can appear once.',
+    )
+    .refine(
+      (stages) => wavesAreContiguous(stages.map((stage) => stage.wave)),
+      TEAM_WAVE_ORDER_MESSAGE,
     ),
   advance: z.enum(TEAM_ADVANCE_MODES).default('automatic'),
   /** The members work in this registered worktree of the project (PLAN-067). */
@@ -257,6 +297,34 @@ export interface TeamStage {
   /** What Git shows the stage changed, recorded when it ended. */
   changedFiles: string[];
   commits: { hash: string; subject: string }[];
+  /** Members with the same wave run at the same time (SDD-028); absent: the stage runs alone. */
+  wave?: number | null;
+  /** When the user last opened this member (Agents console or Terminals), SDD-028. */
+  seenAt?: string | null;
+  /** Why the member could not start; safe to show (SDD-028). */
+  launchError?: string | null;
+  /**
+   * When the user took this ended member as finished without success (`next`), SDD-028. The
+   * status stays: success is never claimed for it.
+   */
+  acceptedAt?: string | null;
+  /** Set while the member needs action (SDD-028); cleared when the condition ends. */
+  attention?: TeamStageAttention | null;
+}
+
+/**
+ * `quiet`: running and its terminal printed nothing for N minutes. `unseen`: ended and not
+ * opened or reviewed for N minutes (SDD-028).
+ */
+export const TEAM_ATTENTION_REASONS = ['quiet', 'unseen'] as const;
+export type TeamAttentionReason = (typeof TEAM_ATTENTION_REASONS)[number];
+
+export interface TeamStageAttention {
+  reason: TeamAttentionReason;
+  /** When the condition started (last output, start, end or last opening). */
+  since: string;
+  /** When its notification was published; one per attention episode. */
+  notifiedAt: string | null;
 }
 
 export type TeamPreflightResult =
@@ -290,8 +358,16 @@ export interface TeamExecution {
    */
   worktree?: { id: string; path: string; branch: string } | null;
   stages: TeamStage[];
-  /** Index of the stage running or waiting; null when none. */
+  /**
+   * The lowest stage of the current wave (running, ended or waiting); null when none. Kept for
+   * compatibility: `runningStages` lists the whole wave (SDD-028).
+   */
   currentStage: number | null;
+  /**
+   * Indexes of the stages of the current wave (SDD-028). Absent in rows stored before 0.57.0:
+   * read as `currentStage === null ? [] : [currentStage]`.
+   */
+  runningStages?: number[];
   /** The assessment shown when the plan was approved. */
   complexity: TaskComplexity;
   preflight: {
@@ -322,4 +398,47 @@ export const STAGE_STATUS_OF_EXECUTION: Partial<Record<TaskExecutionStatus, Team
   UNTRACKED: 'UNTRACKED',
   INTERRUPTED: 'INTERRUPTED',
   CANCELLED: 'CANCELLED',
+};
+
+/** The stages of the current wave of an execution, also for rows stored before 0.57.0. */
+export function currentWaveStages(
+  execution: Pick<TeamExecution, 'currentStage' | 'runningStages'>,
+): number[] {
+  if (execution.runningStages !== undefined) return execution.runningStages;
+  return execution.currentStage === null ? [] : [execution.currentStage];
+}
+
+/**
+ * The groups of stages that run together, as stage indexes in run order (SDD-028): consecutive
+ * stages with the same explicit wave form one group; every stage without a wave runs alone.
+ */
+export function teamWaves(stages: readonly { wave?: number | null }[]): number[][] {
+  const groups: number[][] = [];
+  let previous: number | null = null;
+  stages.forEach((stage, index) => {
+    const wave = stage.wave ?? null;
+    const last = groups.at(-1);
+    if (wave !== null && wave === previous && last !== undefined) last.push(index);
+    else groups.push([index]);
+    previous = wave;
+  });
+  return groups;
+}
+
+// Attention preference (SDD-028 Q3) ---------------------------------------------
+
+export const TEAM_ATTENTION_MINUTES_DEFAULT = 5;
+export const TEAM_ATTENTION_MINUTES_MIN = 1;
+export const TEAM_ATTENTION_MINUTES_MAX = 60;
+
+export const TeamPreferencesSchema = z.strictObject({
+  attentionMinutes: z
+    .number()
+    .int()
+    .min(TEAM_ATTENTION_MINUTES_MIN)
+    .max(TEAM_ATTENTION_MINUTES_MAX),
+});
+export type TeamPreferences = z.infer<typeof TeamPreferencesSchema>;
+export const DEFAULT_TEAM_PREFERENCES: TeamPreferences = {
+  attentionMinutes: TEAM_ATTENTION_MINUTES_DEFAULT,
 };

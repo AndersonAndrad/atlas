@@ -1,7 +1,7 @@
 import { UNGROUPED_WORKSPACE, type AtlasNotification } from '@atlas/contracts';
 import type { AppCommand } from '@atlas/contracts/ipc';
 import { X } from 'lucide-react';
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from './api';
 import { AboutDialog } from './components/AboutDialog';
 import { NewMenu } from './app-bar/components/NewMenu';
@@ -17,6 +17,8 @@ import { SettingsView } from './components/SettingsView';
 import { GitView, type GitOpenRequest } from './git/components/GitView';
 import { PullRequestsView } from './hosting/components/PullRequestsView';
 import { TeamView } from './team/components/TeamView';
+import { AgentsView, type AgentsOpenRequest } from './agents/components/AgentsView';
+import { onOpenInAgents } from './agents/navigation';
 import { AppBuildsView } from './app-builds/components/AppBuildsView';
 import { ProcessesButton } from './processes/components/ProcessesDrawer';
 import { ContextView, type ContextOpenRequest } from './context/components/ContextView';
@@ -87,6 +89,7 @@ export function App() {
   const [contextRequest, setContextRequest] = useState<ContextOpenRequest | null>(null);
   const [preflightRequest, setPreflightRequest] = useState<PreflightOpenRequest | null>(null);
   const [operationsRequest, setOperationsRequest] = useState<OperationsOpenRequest | null>(null);
+  const [agentsRequest, setAgentsRequest] = useState<AgentsOpenRequest | null>(null);
   const [hubRequest, setHubRequest] = useState<(HubNavigation & { nonce: number }) | null>(null);
   const [editorRequest, setEditorRequest] = useState<(EditorOpenTarget & { nonce: number }) | null>(
     null,
@@ -103,6 +106,10 @@ export function App() {
   const groups = useTerminalGroups();
   const preferences = useTerminalPreferences();
   const info = useAppInfo();
+  const projectNames = useMemo(
+    () => new Map((projects.items ?? []).map((item) => [item.project.id, item.project.name])),
+    [projects.items],
+  );
   const notifications = useNotifications();
   /** Shown when a notification's target no longer exists (FR-908). */
   const [notice, setNotice] = useState<string | null>(null);
@@ -242,6 +249,16 @@ export function App() {
     [],
   );
   const clearEditorRequest = useCallback(() => setEditorRequest(null), []);
+  // "Open in Agents" from AI Team and task views opens the console (SDD-028 C).
+  useEffect(
+    () =>
+      onOpenInAgents((target) => {
+        setAgentsRequest({ ...target, nonce: Date.now() });
+        setView('agents');
+      }),
+    [],
+  );
+  const clearAgentsRequest = useCallback(() => setAgentsRequest(null), []);
   const openPreflight = (target: Omit<PreflightOpenRequest, 'nonce'>) => {
     setPreflightRequest({ ...target, nonce: Date.now() });
     setView('preflight');
@@ -291,6 +308,17 @@ export function App() {
       if (action.type === 'pull-requests') {
         // The list lives in the Pull requests view; nothing to check first.
         setView('pull-requests');
+        return;
+      }
+      if (action.type === 'agents-console') {
+        // A team member that needs attention (SDD-028). The console checks the team is still
+        // listed and falls back to its grid with a notice.
+        setAgentsRequest({
+          teamExecutionId: action.teamExecutionId,
+          stageIndex: action.stageIndex,
+          nonce: Date.now(),
+        });
+        setView('agents');
         return;
       }
       await unwrap(api().preflight.run(action.runId));
@@ -444,6 +472,26 @@ export function App() {
                 onContextAction={(terminalId, { action, provider }) =>
                   openContext({ terminalId, action, ...(provider ? { provider } : {}) })
                 }
+              />
+            )}
+            {view === 'agents' && (
+              <AgentsView
+                projectNames={projectNames}
+                sessions={terminals.sessions}
+                groups={groups.groups}
+                preferences={preferences.preferences}
+                request={agentsRequest}
+                onRequestHandled={clearAgentsRequest}
+                onOpenTerminal={showTerminal}
+                onOpenGit={(terminalId, options) => openGit({ terminalId, ...options })}
+                onOpenPreflight={(terminalId) => openPreflight({ terminalId })}
+                onContextAction={(terminalId, { action, provider }) =>
+                  openContext({ terminalId, action, ...(provider ? { provider } : {}) })
+                }
+                onProjectInfo={(projectId) => {
+                  if (projectId !== null) void projects.select(projectId);
+                  setView('projects');
+                }}
               />
             )}
             {editorMounted && (

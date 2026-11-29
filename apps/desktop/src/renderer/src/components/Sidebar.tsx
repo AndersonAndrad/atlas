@@ -1,6 +1,7 @@
 import {
   Activity,
   Bot,
+  BotMessageSquare,
   Boxes,
   ChartColumn,
   Database,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { APP_DISPLAY_NAME } from '@atlas/contracts';
 import atlasLogo from '@/assets/atlas-logo.svg';
+import { useAgentsAttentionCount } from '@/agents/state/agent-executions';
 import { useLastPullRequests } from '@/hosting/hooks/useLastPullRequests';
 import { cn } from '@/lib/utils';
 
@@ -30,6 +32,7 @@ export type AppView =
   | 'projects'
   | 'hub'
   | 'terminals'
+  | 'agents'
   | 'editor'
   | 'git'
   | 'pull-requests'
@@ -58,6 +61,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'projects', label: 'Projects', icon: FolderGit2, view: 'projects' },
   { id: 'hub', label: 'Project Hub', icon: NotebookTabs, view: 'hub' },
   { id: 'terminals', label: 'Terminals', icon: SquareTerminal, view: 'terminals' },
+  { id: 'agents', label: 'Agents', icon: BotMessageSquare, view: 'agents' },
   { id: 'editor', label: 'Editor', icon: SquareCode, view: 'editor' },
   { id: 'git', label: 'Git', icon: GitBranch, view: 'git' },
   { id: 'pull-requests', label: 'Pull requests', icon: GitPullRequest, view: 'pull-requests' },
@@ -93,8 +97,44 @@ function useReviewRequestCount(): number {
   ).length;
 }
 
+/** The count badge of a sidebar entry: how many, what they wait for, and its tone. */
+interface NavCount {
+  count: number;
+  label: string;
+  tone: string;
+  testId: string;
+}
+
+function navCount(id: string, reviewRequests: number, agentsAttention: number): NavCount | null {
+  if (id === 'pull-requests' && reviewRequests > 0) {
+    return {
+      count: reviewRequests,
+      label:
+        reviewRequests === 1
+          ? '1 pull request waits for your review'
+          : `${reviewRequests} pull requests wait for your review`,
+      tone: 'bg-primary text-primary-foreground',
+      testId: 'pull-requests-review-count',
+    };
+  }
+  // Team members that need action (SDD-028 C).
+  if (id === 'agents' && agentsAttention > 0) {
+    return {
+      count: agentsAttention,
+      label:
+        agentsAttention === 1
+          ? '1 agent needs your attention'
+          : `${agentsAttention} agents need your attention`,
+      tone: 'bg-warning text-black',
+      testId: 'agents-attention-count',
+    };
+  }
+  return null;
+}
+
 export function Sidebar({ view, onNavigate, version, onAbout }: SidebarProps) {
   const reviewRequests = useReviewRequestCount();
+  const agentsAttention = useAgentsAttentionCount();
   return (
     <nav
       className="bg-sidebar text-sidebar-foreground border-sidebar-border flex w-14 shrink-0 flex-col border-r lg:w-48"
@@ -115,11 +155,7 @@ export function Sidebar({ view, onNavigate, version, onAbout }: SidebarProps) {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = item.view !== undefined && item.view === view;
-          const count = item.id === 'pull-requests' ? reviewRequests : 0;
-          const countLabel =
-            count === 1
-              ? '1 pull request waits for your review'
-              : `${count} pull requests wait for your review`;
+          const badge = navCount(item.id, reviewRequests, agentsAttention);
           return (
             <li key={item.id}>
               {item.view !== undefined ? (
@@ -130,32 +166,38 @@ export function Sidebar({ view, onNavigate, version, onAbout }: SidebarProps) {
                     active && 'bg-sidebar-accent text-sidebar-accent-foreground font-medium',
                   )}
                   aria-current={active ? 'page' : undefined}
-                  title={count > 0 ? `${item.label}: ${countLabel}` : item.label}
+                  title={badge ? `${item.label}: ${badge.label}` : item.label}
                   onClick={() => onNavigate(item.view!)}
                 >
                   <span className="relative shrink-0">
                     <Icon className="size-4" aria-hidden="true" />
-                    {count > 0 && (
+                    {badge && (
                       <span
-                        className="bg-primary text-primary-foreground absolute -top-1.5 -right-2 min-w-3.5 rounded-full px-1 text-center text-[9px] leading-3.5 font-semibold lg:hidden"
+                        className={cn(
+                          'absolute -top-1.5 -right-2 min-w-3.5 rounded-full px-1 text-center text-[9px] leading-3.5 font-semibold lg:hidden',
+                          badge.tone,
+                        )}
                         aria-hidden="true"
                       >
-                        {count > 99 ? '99+' : count}
+                        {badge.count > 99 ? '99+' : badge.count}
                       </span>
                     )}
                   </span>
                   <span className="hidden truncate lg:inline">{item.label}</span>
                   <span className="sr-only lg:hidden">{item.label}</span>
-                  {count > 0 && (
+                  {badge && (
                     <>
                       <span
-                        className="bg-primary text-primary-foreground ml-auto hidden min-w-5 rounded-full px-1.5 text-center text-[10px] leading-4 font-semibold lg:inline"
+                        className={cn(
+                          'ml-auto hidden min-w-5 rounded-full px-1.5 text-center text-[10px] leading-4 font-semibold lg:inline',
+                          badge.tone,
+                        )}
                         aria-hidden="true"
-                        data-testid="pull-requests-review-count"
+                        data-testid={badge.testId}
                       >
-                        {count > 99 ? '99+' : count}
+                        {badge.count > 99 ? '99+' : badge.count}
                       </span>
-                      <span className="sr-only">: {countLabel}</span>
+                      <span className="sr-only">: {badge.label}</span>
                     </>
                   )}
                 </button>

@@ -8,6 +8,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { unwrap } from '@/api';
+import { followScale } from './follow-size';
 import { clipboardShortcut, droppedPathsInput, splitInput } from './input';
 import { onViewOutput } from './terminal-events';
 
@@ -49,6 +50,8 @@ const THEME: ITheme = {
 };
 
 const RESIZE_DEBOUNCE_MS = 60;
+/** The smallest font a following view shrinks to; below it, the edges are cut. */
+const FOLLOW_MIN_FONT_SIZE = 6;
 /** Selection changes while dragging; the primary selection is written once it settles. */
 const PRIMARY_SELECTION_DEBOUNCE_MS = 150;
 const MIDDLE_BUTTON = 1;
@@ -66,6 +69,20 @@ export interface TerminalViewOptions {
   /** Whether keyboard input should be forwarded (false once the process ended). */
   acceptsInput: boolean;
   onError: (message: string) => void;
+  /**
+   * `drive` (default): the view fits its container and sets the PTY size, as a Terminals pane.
+   * `follow`: the view renders at the session's size, shrinking its font to fit, and never
+   * resizes the PTY (SDD-028), so a second screen does not disturb the first.
+   */
+  sizing?: TerminalSizing;
+  /** The session's size; required to follow it. */
+  sessionSize?: TerminalSize;
+}
+
+export type TerminalSizing = 'drive' | 'follow';
+export interface TerminalSize {
+  columns: number;
+  rows: number;
 }
 
 /**
@@ -86,9 +103,16 @@ export class TerminalView {
   private resizeTimer: ReturnType<typeof setTimeout> | undefined;
   private selectionTimer: ReturnType<typeof setTimeout> | undefined;
   private acceptsInput: boolean;
+  private sizing: TerminalSizing;
+  private sessionSize: TerminalSize | undefined;
+  private baseFontSize: number;
+  private followFrame: number | undefined;
 
   constructor(private readonly options: TerminalViewOptions) {
     this.acceptsInput = options.acceptsInput;
+    this.sizing = options.sizing ?? 'drive';
+    this.sessionSize = options.sessionSize;
+    this.baseFontSize = options.preferences.fontSize;
     this.terminal = new Terminal({
       allowProposedApi: true,
       cursorBlink: true,
@@ -110,7 +134,8 @@ export class TerminalView {
   async start(): Promise<void> {
     const { container, sessionId } = this.options;
     this.terminal.open(container);
-    this.safeFit();
+    if (this.following()) this.applySessionSize();
+    else this.safeFit();
     this.cleanups.push(onViewOutput(this.viewId, (event) => this.handleOutput(event)));
 
     const input = this.terminal.onData((data) => {
@@ -126,13 +151,16 @@ export class TerminalView {
     this.cleanups.push(() => observer.disconnect());
 
     try {
+      // A following view attaches without a size: the PTY keeps the one its driver set.
       const attachment = await unwrap(
-        window.atlas.terminals.attach(
-          sessionId,
-          this.viewId,
-          this.terminal.cols,
-          this.terminal.rows,
-        ),
+        this.following()
+          ? window.atlas.terminals.attach(sessionId, this.viewId)
+          : window.atlas.terminals.attach(
+              sessionId,
+              this.viewId,
+              this.terminal.cols,
+              this.terminal.rows,
+            ),
       );
       if (this.disposed) return;
       this.lastSeq = attachment.seq;
@@ -153,6 +181,7 @@ export class TerminalView {
   }
 
   setPreferences(preferences: TerminalPreferences): void {
+    this.baseFontSize = preferences.fontSize;
     this.terminal.options.fontSize = preferences.fontSize;
     this.terminal.options.fontFamily = FONT_FAMILIES[preferences.fontFamily].css;
     this.terminal.options.scrollback = preferences.scrollback;
@@ -161,6 +190,45 @@ export class TerminalView {
 
   focus(): void {
     this.terminal.focus();
+  }
+
+  /**
+   * Switches between driving the PTY size and following it (an expanded console tile drives;
+   * a grid tile follows). Driving sends this view's size at once.
+   */
+  setSizing(sizing: TerminalSizing, sessionSize?: TerminalSize): void {
+    if (sessionSize !== undefined) this.sessionSize = sessionSize;
+    if (sizing === this.sizing) return;
+    this.sizing = sizing;
+    if (this.following()) {
+      this.applySessionSize();
+      return;
+    }
+    this.terminal.options.fontSize = this.baseFontSize;
+    this.safeFit();
+    if (this.attached && !this.disposed) {
+      window.atlas.terminals.resize(this.options.sessionId, this.terminal.cols, this.terminal.rows);
+    }
+  }
+
+  /** The PTY was resized by a driving view; a following view matches it. */
+  setSessionSize(sessionSize: TerminalSize): void {
+    const current = this.sessionSize;
+    this.sessionSize = sessionSize;
+    if (!this.following()) return;
+    if (current?.columns === sessionSize.columns && current.rows === sessionSize.rows) return;
+    this.applySessionSize();
+  }
+
+  /** The visible screen as text, shown by a console tile once it stops streaming. */
+  screenText(): string {
+    const buffer = this.terminal.buffer.active;
+    const lines: string[] = [];
+    for (let row = 0; row < this.terminal.rows; row++) {
+      lines.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
+    }
+    while (lines.length > 0 && lines.at(-1) === '') lines.pop();
+    return lines.join('\n');
   }
 
   hasSelection(): boolean {
@@ -210,6 +278,7 @@ export class TerminalView {
     this.disposed = true;
     if (this.resizeTimer !== undefined) clearTimeout(this.resizeTimer);
     if (this.selectionTimer !== undefined) clearTimeout(this.selectionTimer);
+    if (this.followFrame !== undefined) cancelAnimationFrame(this.followFrame);
     for (const cleanup of this.cleanups.splice(0)) cleanup();
     void window.atlas.terminals.detach(this.options.sessionId, this.viewId);
     this.terminal.dispose();
@@ -312,6 +381,10 @@ export class TerminalView {
     if (this.resizeTimer !== undefined) clearTimeout(this.resizeTimer);
     this.resizeTimer = setTimeout(() => {
       this.resizeTimer = undefined;
+      if (this.following()) {
+        this.fitFollowFont();
+        return;
+      }
       const before = { cols: this.terminal.cols, rows: this.terminal.rows };
       this.safeFit();
       const { cols, rows } = this.terminal;
@@ -319,6 +392,62 @@ export class TerminalView {
         window.atlas.terminals.resize(this.options.sessionId, cols, rows);
       }
     }, RESIZE_DEBOUNCE_MS);
+  }
+
+  private following(): boolean {
+    return this.sizing === 'follow' && this.sessionSize !== undefined;
+  }
+
+  /** Renders at the session's size, then shrinks the font until it fits the container. */
+  private applySessionSize(): void {
+    if (this.disposed || this.sessionSize === undefined) return;
+    const { columns, rows } = this.sessionSize;
+    try {
+      if (columns !== this.terminal.cols || rows !== this.terminal.rows) {
+        this.terminal.resize(columns, rows);
+      }
+    } catch {
+      // Resizing can fail while the element is being detached.
+    }
+    this.fitFollowFont();
+  }
+
+  /**
+   * Font size for a following view: the base size scaled by how much of the screen fits, never
+   * larger than the user's font. Measured again on the next frame, after xterm re-rendered.
+   */
+  private fitFollowFont(pass = 0): void {
+    if (this.disposed || !this.following()) return;
+    const screen = this.terminal.element?.querySelector<HTMLElement>('.xterm-screen');
+    const container = this.options.container;
+    if (!screen || screen.offsetWidth === 0 || screen.offsetHeight === 0) return;
+    const style = getComputedStyle(container);
+    const box = {
+      width:
+        container.clientWidth -
+        Number.parseFloat(style.paddingLeft || '0') -
+        Number.parseFloat(style.paddingRight || '0'),
+      height:
+        container.clientHeight -
+        Number.parseFloat(style.paddingTop || '0') -
+        Number.parseFloat(style.paddingBottom || '0'),
+    };
+    const current = this.terminal.options.fontSize ?? this.baseFontSize;
+    const ratio = this.baseFontSize / current;
+    const scale = followScale(
+      { width: screen.offsetWidth * ratio, height: screen.offsetHeight * ratio },
+      box,
+    );
+    const next = Math.max(FOLLOW_MIN_FONT_SIZE, Math.floor(this.baseFontSize * scale));
+    if (next === current) return;
+    this.terminal.options.fontSize = next;
+    if (pass === 0) {
+      if (this.followFrame !== undefined) cancelAnimationFrame(this.followFrame);
+      this.followFrame = requestAnimationFrame(() => {
+        this.followFrame = undefined;
+        this.fitFollowFont(1);
+      });
+    }
   }
 
   private safeFit(): void {

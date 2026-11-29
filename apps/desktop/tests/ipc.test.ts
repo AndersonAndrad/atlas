@@ -352,6 +352,87 @@ describe('desktop IPC handlers', () => {
     }
   });
 
+  it('forwards the team console channels the Engine accepts, desktop only (SDD-028)', async () => {
+    const project = await registerProject();
+    const target = { projectId: project.id };
+    const team = '11111111-1111-4111-8111-111111111111';
+    forwarded = [];
+    expect(await invoke(IPC_CHANNELS.aiActiveTeamExecutions)).toEqual({ ok: true, data: [] });
+    expect(await invoke(IPC_CHANNELS.aiTeamPreferences)).toEqual({
+      ok: true,
+      data: { attentionMinutes: 5 },
+    });
+    expect(await invoke(IPC_CHANNELS.aiSetTeamPreferences, { attentionMinutes: 7 })).toEqual({
+      ok: true,
+      data: { attentionMinutes: 7 },
+    });
+    expect(await invoke(IPC_CHANNELS.aiTeamPreferences)).toEqual({
+      ok: true,
+      data: { attentionMinutes: 7 },
+    });
+    // An unknown team reaches the Engine, which refuses it without internal detail.
+    expect(await invoke(IPC_CHANNELS.aiMarkTeamStageSeen, target, team, 1)).toMatchObject({
+      ok: false,
+    });
+    expect(
+      await invoke(IPC_CHANNELS.aiContinueTeamExecution, target, team, 'retry', 2),
+    ).toMatchObject({ ok: false });
+    expect(await invoke(IPC_CHANNELS.aiContinueTeamExecution, target, team, 'next')).toMatchObject({
+      ok: false,
+    });
+    expect(forwarded.map((call) => call.method)).toEqual([
+      'ai.activeTeamExecutions',
+      'team.getPreferences',
+      'team.setPreferences',
+      'team.getPreferences',
+      'ai.markTeamStageSeen',
+      'ai.continueTeamExecution',
+      'ai.continueTeamExecution',
+    ]);
+    expect(forwarded[5]?.params).toEqual([target, team, 'retry', 2]);
+    // Without a member, the call keeps its old shape: no trailing undefined is sent.
+    expect(forwarded[6]?.params).toEqual([target, team, 'next']);
+    for (const { method, params } of forwarded) {
+      expect(ENGINE_METHOD_PARAMS[method as EngineMethod].safeParse(params).success, method).toBe(
+        true,
+      );
+    }
+
+    // Out-of-range indexes, unknown actions and bad minutes never reach the Engine.
+    forwarded = [];
+    for (const [channel, ...args] of [
+      [IPC_CHANNELS.aiContinueTeamExecution, target, team, 'retry', 6],
+      [IPC_CHANNELS.aiContinueTeamExecution, target, team, 'retry', -1],
+      [IPC_CHANNELS.aiContinueTeamExecution, target, team, 'retry', 1.5],
+      [IPC_CHANNELS.aiContinueTeamExecution, target, team, 'cancel', 0],
+      [IPC_CHANNELS.aiMarkTeamStageSeen, target, team, 6],
+      [IPC_CHANNELS.aiMarkTeamStageSeen, target, 'not-a-uuid', 0],
+      [IPC_CHANNELS.aiSetTeamPreferences, { attentionMinutes: 0 }],
+      [IPC_CHANNELS.aiSetTeamPreferences, { attentionMinutes: 61 }],
+      [IPC_CHANNELS.aiSetTeamPreferences, { attentionMinutes: 5, extra: true }],
+      [IPC_CHANNELS.aiActiveTeamExecutions, 'extra'],
+    ] as [string, ...unknown[]][]) {
+      expect(await invoke(channel, ...args), channel).toMatchObject({
+        ok: false,
+        error: { code: 'VALIDATION_FAILED' },
+      });
+    }
+    expect(forwarded).toEqual([]);
+
+    // The CLI cannot list every project's teams or change what the console uses.
+    const dispatcher = createEngineDispatcher(engine);
+    for (const [method, params] of [
+      ['ai.activeTeamExecutions', []],
+      ['ai.markTeamStageSeen', [target, team, 0]],
+      ['team.getPreferences', []],
+      ['team.setPreferences', [{ attentionMinutes: 5 }]],
+    ] as [EngineMethod, unknown[]][]) {
+      await expect(dispatcher.call(method, params, 'cli'), method).rejects.toMatchObject({
+        code: 'VALIDATION_FAILED',
+      });
+    }
+  });
+
   it('stores system notification preferences (SDD-009 Milestone B)', async () => {
     expect(await invoke(IPC_CHANNELS.notificationsPreferences)).toEqual({
       ok: true,
@@ -950,6 +1031,38 @@ describe('desktop IPC handlers', () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const output = events.filter((entry) => entry.event.type === 'output');
       expect(output.map((entry) => entry.subscriberId)).toEqual(['desktop-1-0:v1']);
+    });
+
+    it('attaches a following view without resizing the PTY (SDD-028)', async () => {
+      const project = await registerProject();
+      const created = (await invoke<TerminalSession>(IPC_CHANNELS.createTerminal, {
+        projectId: project.id,
+      })) as { ok: true; data: TerminalSession };
+      const id = created.data.id;
+      // An Agents tile follows the session: no size, no resize.
+      expect(await invoke(IPC_CHANNELS.attachTerminal, id, 'tile')).toMatchObject({ ok: true });
+      expect(forwarded.at(-1)).toEqual({
+        method: 'terminals.attach',
+        params: [id, 'desktop-1-0:tile'],
+      });
+      expect(spawner.last().resizes).toEqual([]);
+      // A Terminals pane still drives the size, as before.
+      expect(await invoke(IPC_CHANNELS.attachTerminal, id, 'pane', 100, 30)).toMatchObject({
+        ok: true,
+      });
+      expect(spawner.last().resizes).toEqual([[100, 30]]);
+      // Invalid sizes are still refused before the Engine.
+      expect(await invoke(IPC_CHANNELS.attachTerminal, id, 'pane', 0, 30)).toMatchObject({
+        ok: false,
+        error: { code: 'VALIDATION_FAILED' },
+      });
+      // Both views receive the output; detaching the tile leaves the pane attached.
+      expect(await invoke(IPC_CHANNELS.detachTerminal, id, 'tile')).toMatchObject({ ok: true });
+      spawner.last().emit('output');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const output = events.filter((entry) => entry.event.type === 'output');
+      expect(output.map((entry) => entry.subscriberId)).toEqual(['desktop-1-0:pane']);
+      expect(spawner.last().kills).toEqual([]);
     });
 
     it('ignores invalid or untrusted fire-and-forget messages', async () => {

@@ -144,6 +144,26 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/bin/zsh'))(
       });
     });
 
+    it('starts every member of a team wave on the same task, and nothing beside them (SDD-028)', async () => {
+      const team = await engine.teamExecutions.approve({
+        requestId: requestId(),
+        target: { projectId },
+        taskId: task.id,
+        stages: [
+          { role: 'backend', provider: 'claude', brief: 'Files: src/api.ts', wave: 1 },
+          { role: 'frontend', provider: 'claude', brief: 'Files: src/view.tsx', wave: 1 },
+        ],
+      });
+      expect(team).toMatchObject({ status: 'RUNNING', runningStages: [0, 1] });
+      expect(team.stages.map((stage) => stage.status)).toEqual(['RUNNING', 'RUNNING']);
+      expect(team.stages.map((stage) => stage.launchError ?? null)).toEqual([null, null]);
+      const runs = await engine.taskExecutions({ projectId }, task.id);
+      expect(runs).toHaveLength(2);
+      expect(new Set(runs.map((run) => run.terminalId)).size).toBe(2);
+      // A run started by hand is still refused while the team's members run.
+      await expect(execute()).rejects.toMatchObject({ code: 'TASK_EXECUTION_ACTIVE' });
+    });
+
     it('runs a task in a new terminal and asks for review when it ends', async () => {
       const execution = await execute();
       expect(execution).toMatchObject({

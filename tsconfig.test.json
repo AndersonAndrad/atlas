@@ -33,7 +33,8 @@
       "@atlas/debugger": ["./packages/debugger/src/index.ts"],
       "@atlas/editor": ["./packages/editor/src/index.ts"],
       "@atlas/persistence": ["./packages/persistence/src/index.ts"],
-      "@atlas/engine": ["./apps/engine/src/index.ts"]
+      "@atlas/engine": ["./apps/engine/src/index.ts"],
+      "@/*": ["./apps/desktop/src/renderer/src/*"]
     }
   },
   "include": [

@@ -34,6 +34,11 @@ import appIcon from '../../build/icon.png?asset';
 const WINDOWS_APP_USER_MODEL_ID = 'dev.atlas.control';
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = process.env.ELECTRON_RENDERER_URL;
+/**
+ * End-to-end runs keep the app off screen: windows are never shown, never take focus and
+ * stay out of the Dock. Ignored by packaged builds, so users can never end up without a window.
+ */
+const backgroundTestRun = !app.isPackaged && process.env.ATLAS_E2E_BACKGROUND === '1';
 const rendererFile = path.join(currentDir, '../renderer/index.html');
 const engineHostEntry = path.join(currentDir, 'engine-host.js');
 
@@ -131,11 +136,13 @@ function createMainWindow(): BrowserWindow {
       sandbox: true,
       webSecurity: true,
       spellcheck: false,
+      // A never-shown test window must still render, run timers and report itself visible.
+      backgroundThrottling: !backgroundTestRun,
     },
   });
 
   rendererContentsId = window.webContents.id;
-  window.once('ready-to-show', () => window.show());
+  if (!backgroundTestRun) window.once('ready-to-show', () => window.show());
 
   // The renderer may never open new windows or navigate away from the app.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -435,6 +442,7 @@ if (!app.requestSingleInstanceLock()) {
     .then(async () => {
       // A packaged app shows its bundle icon; from source the Dock would show Electron's.
       if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIcon);
+      if (backgroundTestRun) app.dock?.hide();
       await bootstrap();
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) mainWindow = createMainWindow();

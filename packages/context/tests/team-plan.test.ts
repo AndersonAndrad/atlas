@@ -1,8 +1,18 @@
-import type { DecisionRecord, TeamProfileOption, TeamProviderOption } from '@atlas/contracts';
+import {
+  teamWaves,
+  wavesAreContiguous,
+  type DecisionRecord,
+  type TeamProfileOption,
+  type TeamProviderOption,
+} from '@atlas/contracts';
 import {
   STAGE_OBJECTIVE_MAX,
   allocateProvider,
   assessTask,
+  briefFiles,
+  normalizeWaves,
+  separateOverlappingWaves,
+  waveOverlaps,
   criteriaLines,
   filesInText,
   proposeStages,
@@ -194,5 +204,49 @@ describe('stageObjective (FR-008)', () => {
     expect(short).toContain('abcdef12 feat: api');
     expect(short).toContain('src/f14.ts, …');
     expect(short).not.toContain('src/f15.ts');
+  });
+});
+
+describe('parallel waves (SDD-028)', () => {
+  it('groups consecutive stages of one wave and runs stages without a wave alone', () => {
+    expect(teamWaves([{}, {}])).toEqual([[0], [1]]);
+    expect(teamWaves([{ wave: 1 }, { wave: 1 }, { wave: null }, { wave: 2 }, { wave: 2 }])).toEqual(
+      [[0, 1], [2], [3, 4]],
+    );
+    expect(teamWaves([])).toEqual([]);
+  });
+
+  it('accepts waves only in order and with their members next to each other', () => {
+    expect(wavesAreContiguous([1, 1, null, 2])).toBe(true);
+    expect(wavesAreContiguous([null, undefined])).toBe(true);
+    expect(wavesAreContiguous([2, 1])).toBe(false);
+    expect(wavesAreContiguous([1, null, 1])).toBe(false);
+    expect(wavesAreContiguous([1, 2, 1])).toBe(false);
+  });
+
+  it('renumbers waves and leaves a member alone when its wave has no other member', () => {
+    expect(normalizeWaves([3, 3, null, 5])).toEqual([1, 1, null, null]);
+    expect(normalizeWaves([1, null, null, 1])).toEqual([null, null, null, null]);
+    expect(normalizeWaves([2, 2, 4, 4])).toEqual([1, 1, 2, 2]);
+  });
+
+  it('finds members of one wave that name a common file', () => {
+    const members = [
+      { wave: 1, files: ['a.ts'] },
+      { wave: 1, files: ['b.ts'] },
+      { wave: 1, files: ['a.ts'] },
+      { wave: null, files: ['a.ts'] },
+    ];
+    expect(waveOverlaps(members)).toEqual([[0, 2]]);
+    // Removing the pair keeps the remaining member alone, whatever was in between.
+    expect(separateOverlappingWaves(members).waves).toEqual([null, null, null, null]);
+  });
+
+  it("reads the declared files of a stage's assignment, never a name cut by its limit", () => {
+    // A path only mentioned in the prose (e.g. a file to read) is not a declared file.
+    expect(
+      briefFiles('Read src/api/routes.ts.\nFiles: package.json, ./src/view.tsx, src/long…').sort(),
+    ).toEqual(['package.json', 'src/view.tsx']);
+    expect(briefFiles(null)).toEqual([]);
   });
 });

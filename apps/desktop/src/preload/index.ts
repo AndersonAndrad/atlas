@@ -64,7 +64,9 @@ const api: AtlasApi = {
     closeInfo: (id) => ipcRenderer.invoke(IPC_CHANNELS.terminalCloseInfo, id),
     clear: (id) => ipcRenderer.invoke(IPC_CHANNELS.clearTerminal, id),
     attach: (id, viewId, columns, rows) =>
-      ipcRenderer.invoke(IPC_CHANNELS.attachTerminal, id, viewId, columns, rows),
+      columns === undefined || rows === undefined
+        ? ipcRenderer.invoke(IPC_CHANNELS.attachTerminal, id, viewId)
+        : ipcRenderer.invoke(IPC_CHANNELS.attachTerminal, id, viewId, columns, rows),
     detach: (id, viewId) => ipcRenderer.invoke(IPC_CHANNELS.detachTerminal, id, viewId),
     shells: () => ipcRenderer.invoke(IPC_CHANNELS.listShells),
     getPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.getTerminalPreferences),
@@ -435,12 +437,19 @@ const api: AtlasApi = {
     approveTeamPlan: (input) => ipcRenderer.invoke(IPC_CHANNELS.aiApproveTeamPlan, input),
     teamExecutions: (target, taskId) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiTeamExecutions, target, taskId),
-    continueTeamExecution: (target, id, action) =>
-      ipcRenderer.invoke(IPC_CHANNELS.aiContinueTeamExecution, target, id, action),
+    continueTeamExecution: (target, id, action, stageIndex) =>
+      stageIndex === undefined
+        ? ipcRenderer.invoke(IPC_CHANNELS.aiContinueTeamExecution, target, id, action)
+        : ipcRenderer.invoke(IPC_CHANNELS.aiContinueTeamExecution, target, id, action, stageIndex),
     cancelTeamExecution: (target, id) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiCancelTeamExecution, target, id),
     reviewTeamExecution: (target, id) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiReviewTeamExecution, target, id),
+    markTeamStageSeen: (target, id, stageIndex) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiMarkTeamStageSeen, target, id, stageIndex),
+    activeTeamExecutions: () => ipcRenderer.invoke(IPC_CHANNELS.aiActiveTeamExecutions),
+    teamPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.aiTeamPreferences),
+    setTeamPreferences: (input) => ipcRenderer.invoke(IPC_CHANNELS.aiSetTeamPreferences, input),
   },
   processes: {
     overview: () => ipcRenderer.invoke(IPC_CHANNELS.processesOverview),

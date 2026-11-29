@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-11-28 — PLAN-071 (AI Team: requests of every project).
+Last updated: 2026-11-28 — PLAN-079 (AI teams: QA of parallel waves and the Agents console).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -92,7 +92,60 @@ approval. Version 0.53.0 (schema v27). PLAN-069 (App Builds: Expo EAS builds fol
 validated before a store release) is implemented and awaits approval. Version 0.54.0 (schema
 v28). PLAN-071 (AI Team: the requests of every project, grouped, with their phase and a
 filter; the project is chosen in the new-request form) is implemented and awaits approval.
-Version 0.56.0 (schema v28).
+Version 0.56.0 (schema v28). PLAN-077 (AI teams: members of one wave run at the same time,
+members that need attention are flagged and notified; backend of SDD-028) is implemented and
+awaits approval. Version 0.57.0 (schema v28). PLAN-078 (the Agents console: live terminals
+of every running team member, with attention badges and actions; waves chosen before running a
+team; frontend of SDD-028) is implemented in the same version and awaits approval. PLAN-079
+(QA of SDD-028, with the fix that lets members of one wave start together) is implemented in
+the same version and awaits approval.
+
+## PLAN-079 — AI teams: QA of parallel waves and the Agents console
+
+- Revision 1 (tests only) approved 2026-11-28 by Anderson Andrade ("approve"); R1–R4 were
+  presented but not acknowledged by ID. Revision 2 (a production fix found by the new E2E
+  test) approved 2026-11-28 by Anderson Andrade ("approve PLAN-079 rev 2, R5 acknowledged").
+  Details: SDD-028, amendment of the QA stage.
+- Fix: the Task Execution Hub refused a second active run of the same task, so the second
+  member of every wave could not start and the team paused. The Engine now lets a team start
+  a member while only runs of the same team are active; a run started by hand still blocks
+  it, and a client request cannot use this.
+- Tests: team service (failure paths of waves, attention with fake timers), the Hub with a
+  real Engine (a wave starts both members), SQLite round-trips of the new fields, IPC
+  forwarding and validation of the console channels and size-less attach, the console store,
+  and a Playwright test of a two-member wave in the Agents view.
+- No dependency or schema change. Validation: unit tests, typecheck, lint, format, build and
+  the affected E2E specs pass.
+
+## PLAN-078 — AI teams: the Agents console (frontend)
+
+- Approved 2026-11-28 by Anderson Andrade ("approve"), with the recommendations for Q1–Q2
+  (stay on 0.57.0; the Agents entry uses its own icon). R1–R6 were presented but not
+  acknowledged by ID. Details: SDD-028, amendment of the Frontend stage.
+- What changed (renderer only): a new **Agents** view lists the active teams of every project
+  as a responsive grid of member terminals; at most 6 stream live, tiles follow the terminal
+  size without resizing it, a maximized tile drives it, and leaving the view never stops a
+  member. Members that need action are highlighted and counted on the sidebar entry; tiles
+  offer Retry, Skip (confirmed when running), "Taken as finished" and Open in Terminals, and
+  teams offer Continue, Cancel (confirmed), Mark reviewed and Dismiss. Attention
+  notifications and "Open in Agents" (AI Team, task view) open the console on the member.
+  The AI Team plan lets the user group agents into waves with the order and same-files
+  checks; Settings has "Ask for attention after (minutes)".
+- No dependency, schema, Engine, contract or IPC change. Rolling back needs no data step.
+- Validation: unit tests, typecheck, lint, format and build pass. E2E is left to the QA stage.
+
+## PLAN-077 — AI teams: parallel waves and attention (backend)
+
+- Approved 2026-11-28 by Anderson Andrade ("approve PLAN-077 rev 1, R6 acknowledged").
+  Details: SDD-028, amendment of the Backend stage.
+- What changed (Engine, contracts, IPC): team members of one wave run at the same time and
+  the next wave starts once all of them succeeded or were skipped; retry, skip and "taken as
+  finished" act on one member; members that are quiet or ended unseen for N minutes
+  (default 5) are flagged with one notification per episode; active teams of every project
+  are listed for the Agents console, which the Frontend stage builds.
+- No dependency or schema change; teams approved before 0.57.0 run as before. Before rolling
+  back, cancel teams that are running.
+- Validation: unit tests, typecheck, lint and format pass.
 
 ## PLAN-071 — AI Team: requests of every project
 

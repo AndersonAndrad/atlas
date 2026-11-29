@@ -2,6 +2,7 @@ import type {
   ApproveTeamPlanInput,
   TeamContinueAction,
   TeamExecution,
+  TeamPreferences,
   TeamProposal,
 } from './team.js';
 import type {
@@ -671,6 +672,10 @@ export const IPC_CHANNELS = {
   aiContinueTeamExecution: 'atlas:ai:continue-team-execution',
   aiCancelTeamExecution: 'atlas:ai:cancel-team-execution',
   aiReviewTeamExecution: 'atlas:ai:review-team-execution',
+  aiMarkTeamStageSeen: 'atlas:ai:mark-team-stage-seen',
+  aiActiveTeamExecutions: 'atlas:ai:active-team-executions',
+  aiTeamPreferences: 'atlas:ai:team-preferences',
+  aiSetTeamPreferences: 'atlas:ai:set-team-preferences',
   teamRequestsOptions: 'atlas:team-requests:options',
   teamRequestsList: 'atlas:team-requests:list',
   teamRequestsCreate: 'atlas:team-requests:create',
@@ -839,12 +844,15 @@ export interface AtlasApi {
     dismiss(id: string): Promise<IpcResult<null>>;
     closeInfo(id: string): Promise<IpcResult<TerminalCloseInfo>>;
     clear(id: string): Promise<IpcResult<null>>;
-    /** `viewId` identifies the terminal view (pane) that will receive the output. */
+    /**
+     * `viewId` identifies the terminal view (pane) that will receive the output. Without a
+     * size the view follows the session's size and never resizes the PTY (SDD-028).
+     */
     attach(
       id: string,
       viewId: string,
-      columns: number,
-      rows: number,
+      columns?: number,
+      rows?: number,
     ): Promise<IpcResult<TerminalAttachment>>;
     detach(id: string, viewId: string): Promise<IpcResult<null>>;
     shells(): Promise<IpcResult<ShellCatalog>>;
@@ -1372,13 +1380,26 @@ export interface AtlasApi {
     approveTeamPlan(input: ApproveTeamPlanInput): Promise<IpcResult<TeamExecution>>;
     /** Newest first; changes arrive as `team-execution` events. */
     teamExecutions(target: ContextTarget, taskId: string): Promise<IpcResult<TeamExecution[]>>;
+    /** With `stageIndex`, the action applies to that member of the current wave (SDD-028). */
     continueTeamExecution(
       target: ContextTarget,
       id: string,
       action: TeamContinueAction,
+      stageIndex?: number,
     ): Promise<IpcResult<TeamExecution>>;
     cancelTeamExecution(target: ContextTarget, id: string): Promise<IpcResult<TeamExecution>>;
     reviewTeamExecution(target: ContextTarget, id: string): Promise<IpcResult<TeamExecution>>;
+    /** The user opened a member (Agents console or Terminals): ends its "unseen" attention. */
+    markTeamStageSeen(
+      target: ContextTarget,
+      id: string,
+      stageIndex: number,
+    ): Promise<IpcResult<TeamExecution>>;
+    /** Active team executions of every project and workspace, oldest first (SDD-028). */
+    activeTeamExecutions(): Promise<IpcResult<TeamExecution[]>>;
+    /** When a member asks for attention (SDD-028 Q3). */
+    teamPreferences(): Promise<IpcResult<TeamPreferences>>;
+    setTeamPreferences(input: TeamPreferences): Promise<IpcResult<TeamPreferences>>;
   };
   /** Everything ATLAS runs now (PLAN-068), read on demand. */
   processes: {

@@ -680,3 +680,185 @@ describe('TeamRequestService worktrees (PLAN-067)', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 });
+
+describe('AI Team waves (SDD-028)', () => {
+  const agent = (role: string, wave: unknown, files: string[]) => ({
+    role,
+    reason: `${role} work`,
+    brief: `Do the ${role} part.`,
+    wave,
+    tasks: [{ title: `${role} task`, objective: 'Do it.', acceptanceCriteria: [], files }],
+  });
+
+  it('asks the leader for a wave per agent and keeps valid waves', () => {
+    const items = TEAM_LEADER_JSON_SCHEMA.properties.agents.items;
+    expect(items.required).toContain('wave');
+    expect(items.properties.wave).toEqual({ type: ['integer', 'null'] });
+    const result = parseTeamLeaderAnswer(
+      answer({
+        agents: [
+          agent('architect', null, ['docs/a.md']),
+          agent('backend', 2, ['src/api.ts']),
+          agent('frontend', 2, ['src/view.tsx']),
+          agent('qa', 7, []),
+        ],
+      }),
+    ) as { plan: TeamLeaderPlan };
+    // Waves are renumbered in order; an invalid wave only means the agent runs alone.
+    expect(result.plan.agents.map((item) => item.wave)).toEqual([null, 1, 1, null]);
+    expect(result.plan.warnings).toEqual([]);
+  });
+
+  it('separates agents of one wave that name the same files, with a warning', () => {
+    const result = parseTeamLeaderAnswer(
+      answer({
+        agents: [
+          agent('backend', 1, ['src/app.ts']),
+          agent('frontend', 1, ['src/app.ts', 'src/view.tsx']),
+          agent('docs', 1, ['README.md']),
+        ],
+      }),
+    ) as { plan: TeamLeaderPlan };
+    expect(result.plan.agents.map((item) => item.wave)).toEqual([null, null, null]);
+    expect(result.plan.warnings).toEqual([
+      'Agents Backend Engineer and Frontend Engineer name the same files, so they will run one after the other.',
+    ]);
+  });
+
+  it('drops every wave when the leader grouped agents out of order', () => {
+    const result = parseTeamLeaderAnswer(
+      answer({
+        agents: [
+          agent('backend', 1, ['src/a.ts']),
+          agent('qa', null, []),
+          agent('frontend', 1, ['src/b.tsx']),
+        ],
+      }),
+    ) as { plan: TeamLeaderPlan };
+    expect(result.plan.agents.map((item) => item.wave)).toEqual([null, null, null]);
+    expect(result.plan.warnings[0]).toMatch(/out of order/);
+  });
+
+  it('tells a member which members work alongside it', () => {
+    const objective = stageObjective({
+      task: { title: 'Prefs', objective: 'Do it.' },
+      stages: [{ role: 'backend' }, { role: 'frontend' }],
+      index: 0,
+      previous: [],
+      alongside: [{ role: 'frontend', files: ['src/view.tsx'] }],
+    });
+    expect(objective).toContain('These members work at the same time as you');
+    expect(objective).toContain('- Frontend Engineer: src/view.tsx');
+  });
+
+  async function planned(agents: unknown[]) {
+    const context = harness({ outcome: { kind: 'completed', answer: answer({ agents }) } });
+    const request = await context.service.create({
+      projectId: PROJECT,
+      title: 'Prefs',
+      context: 'Do it',
+      leader,
+      analyze: true,
+    });
+    await context.service.run(request.id, context.hooks);
+    return { ...context, requestId: request.id };
+  }
+
+  it("starts the team with the leader's waves, or the user's grouping", async () => {
+    const leaderWaves = await planned([
+      agent('backend', 1, ['src/api.ts']),
+      agent('frontend', 1, ['src/view.tsx']),
+    ]);
+    await leaderWaves.service.execute({
+      id: leaderWaves.requestId,
+      executionRequestId: '00000000-0000-4000-8000-0000000000e1',
+      agents: [
+        { key: 'agent-1', provider: 'claude', profileId: null },
+        { key: 'agent-2', provider: 'claude', profileId: null },
+      ],
+    });
+    expect(leaderWaves.approvals[0]!.stages.map((stage) => stage.wave)).toEqual([1, 1]);
+
+    const userWaves = await planned([
+      agent('backend', 1, ['src/api.ts']),
+      agent('frontend', 1, ['src/view.tsx']),
+    ]);
+    await userWaves.service.execute({
+      id: userWaves.requestId,
+      executionRequestId: '00000000-0000-4000-8000-0000000000e2',
+      agents: [
+        { key: 'agent-1', provider: 'claude', profileId: null, wave: null },
+        { key: 'agent-2', provider: 'claude', profileId: null, wave: null },
+      ],
+    });
+    expect(userWaves.approvals[0]!.stages.map((stage) => stage.wave)).toEqual([
+      undefined,
+      undefined,
+    ]);
+
+    // An agent the user left unset keeps the leader's wave.
+    const mixed = await planned([
+      agent('backend', 1, ['src/api.ts']),
+      agent('frontend', 1, ['src/view.tsx']),
+      agent('qa', null, []),
+    ]);
+    await mixed.service.execute({
+      id: mixed.requestId,
+      executionRequestId: '00000000-0000-4000-8000-0000000000e5',
+      agents: [
+        { key: 'agent-1', provider: 'claude', profileId: null },
+        { key: 'agent-2', provider: 'claude', profileId: null },
+        { key: 'agent-3', provider: 'claude', profileId: null, wave: null },
+      ],
+    });
+    expect(mixed.approvals[0]!.stages.map((stage) => stage.wave)).toEqual([1, 1, undefined]);
+  });
+
+  it('separates leader waves again when a removed agent moves its tasks', async () => {
+    const context = await planned([
+      agent('backend', 1, ['src/api.ts']),
+      agent('frontend', 1, ['src/view.tsx']),
+      agent('docs', null, ['src/view.tsx']),
+    ]);
+    // The docs agent is left out: its task (naming src/view.tsx) goes to the frontend.
+    // Different files still: backend and frontend keep their wave.
+    await context.service.execute({
+      id: context.requestId,
+      executionRequestId: '00000000-0000-4000-8000-0000000000e3',
+      agents: [
+        { key: 'agent-1', provider: 'claude', profileId: null },
+        { key: 'agent-2', provider: 'claude', profileId: null },
+      ],
+    });
+    expect(context.approvals[0]!.stages.map((stage) => stage.wave)).toEqual([1, 1]);
+  });
+
+  it("refuses the user's grouping when it is out of order or members share files", async () => {
+    const context = await planned([
+      agent('backend', null, ['src/app.ts']),
+      agent('frontend', null, ['src/app.ts']),
+      agent('qa', null, []),
+    ]);
+    const run = (agents: { key: string; wave: number | null }[]) =>
+      context.service.execute({
+        id: context.requestId,
+        executionRequestId: '00000000-0000-4000-8000-0000000000e4',
+        agents: agents.map((item) => ({ ...item, provider: 'claude' as const, profileId: null })),
+      });
+    await expect(
+      run([
+        { key: 'agent-1', wave: 1 },
+        { key: 'agent-2', wave: null },
+        { key: 'agent-3', wave: 1 },
+      ]),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringMatching(/wave/) });
+    await expect(
+      run([
+        { key: 'agent-1', wave: 1 },
+        { key: 'agent-2', wave: 1 },
+        { key: 'agent-3', wave: null },
+      ]),
+    ).rejects.toMatchObject({ message: expect.stringContaining('name the same files') });
+    expect(context.approvals).toHaveLength(0);
+  });
+});

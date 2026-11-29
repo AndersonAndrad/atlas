@@ -62,6 +62,9 @@ export const test = base.extend<{ atlas: AtlasHarness }>({
         SHELL: '/bin/bash',
         BASH_SILENCE_DEPRECATION_WARNING: '1',
         ZDOTDIR: home,
+        // Windows stay hidden and never take focus, so a run does not disturb the developer.
+        // ATLAS_E2E_BACKGROUND=0 shows them again, e.g. to watch a failing test.
+        ATLAS_E2E_BACKGROUND: process.env.ATLAS_E2E_BACKGROUND ?? '1',
       }).filter(
         (entry): entry is [string, string] =>
           entry[1] !== undefined &&
@@ -87,7 +90,8 @@ export const test = base.extend<{ atlas: AtlasHarness }>({
       async launch(options = {}) {
         const app = await electron.launch({
           executablePath: electronPath,
-          args: [desktopDir],
+          // The fake HOME has no keychain; without a mock one macOS asks to create it.
+          args: ['--use-mock-keychain', desktopDir],
           env: { ...env, ...options.env },
         });
         apps.push(app);

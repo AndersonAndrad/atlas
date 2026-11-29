@@ -47,6 +47,8 @@ export default defineConfig({
       { find: /^@atlas\/editor$/, replacement: src('./packages/editor/src/index.ts') },
       { find: /^@atlas\/persistence$/, replacement: src('./packages/persistence/src/index.ts') },
       { find: /^@atlas\/engine$/, replacement: src('./apps/engine/src/index.ts') },
+      // The renderer's own alias (electron.vite.config.ts), for renderer state modules.
+      { find: /^@\//, replacement: src('./apps/desktop/src/renderer/src/') },
     ],
   },
   test: {

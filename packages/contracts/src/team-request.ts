@@ -5,6 +5,7 @@ import { ProjectIdSchema } from './project.js';
 import {
   TEAM_ADVANCE_MODES,
   TEAM_STAGES_MAX,
+  TeamWaveSchema,
   type TeamExecutionStatus,
   type TeamRole,
 } from './team.js';
@@ -57,6 +58,11 @@ export interface TeamPlanAgent {
   /** What the leader tells the agent to do; it is the agent's assignment. */
   brief: string;
   tasks: TeamPlanTask[];
+  /**
+   * Agents with the same wave run at the same time (SDD-028); null or absent: the agent runs
+   * alone. Absent in plans stored before 0.57.0.
+   */
+  wave?: number | null;
 }
 
 /** What the leader proposes, as validated by ATLAS. Agents run in this order. */
@@ -195,6 +201,11 @@ export const ExecuteTeamRequestSchema = z.strictObject({
         key: z.string().min(1).max(40),
         provider: z.enum(AI_PROVIDERS),
         profileId: Id.nullable(),
+        /**
+         * The user's grouping (SDD-028): a wave, or null to run the agent alone. Absent: the
+         * leader's wave.
+         */
+        wave: TeamWaveSchema.nullable().optional(),
       }),
     )
     .min(1, 'Keep at least one agent.')

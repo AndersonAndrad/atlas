@@ -49,6 +49,19 @@ export interface PreparedAiLaunch {
   command: string;
 }
 
+/** How the Engine itself starts a run (never part of a client request). */
+export interface TaskExecutionStartOptions {
+  /** Puts a new terminal in this terminal group (an ATLAS team). */
+  groupId?: string;
+  /** Runs in this folder instead of the project's (a team worktree, PLAN-067). */
+  directory?: string;
+  /**
+   * The active runs of the same task that may keep running alongside this one (SDD-028:
+   * members of one team wave). Absent: any active run of the task blocks a new one.
+   */
+  allowActive?: (run: TaskExecution) => boolean;
+}
+
 export interface TaskExecutionServiceDependencies {
   tracker: TaskExecutionTracker;
   context: SharedContextService;
@@ -170,12 +183,11 @@ export class TaskExecutionService {
 
   /**
    * `groupId` (Engine callers only, e.g. an ATLAS team) puts a new terminal in a terminal
-   * group; it is not part of the request a client sends.
+   * group; it is not part of the request a client sends. `allowActive` (Engine callers only)
+   * lets the run start while other runs of the task are active, when every one of them is
+   * allowed: members of one team wave run the same task at the same time (SDD-028).
    */
-  execute(
-    raw: ExecuteTaskInput,
-    options: { groupId?: string; directory?: string } = {},
-  ): Promise<TaskExecution> {
+  execute(raw: ExecuteTaskInput, options: TaskExecutionStartOptions = {}): Promise<TaskExecution> {
     const result = this.starting.then(() => this.start(raw, options));
     this.starting = result.catch(() => undefined);
     return result;
@@ -267,9 +279,19 @@ export class TaskExecutionService {
     });
   }
 
+  /** Whether an active run of the task keeps a new one from starting. */
+  private async blockedByActiveRun(
+    taskId: string,
+    allowActive: TaskExecutionStartOptions['allowActive'],
+  ): Promise<boolean> {
+    if (allowActive === undefined) return (await this.deps.tracker.activeForTask(taskId)) !== null;
+    const active = (await this.deps.tracker.listActive()).filter((run) => run.taskId === taskId);
+    return active.some((run) => !allowActive(run));
+  }
+
   private async start(
     raw: ExecuteTaskInput,
-    options: { groupId?: string; directory?: string },
+    options: TaskExecutionStartOptions,
   ): Promise<TaskExecution> {
     const request = parseInput(ExecuteTaskSchema, raw);
     const resolved = await this.deps.resolveContextTarget(request.target);
@@ -290,7 +312,7 @@ export class TaskExecutionService {
     if (task.status !== 'open') {
       throw invalid('taskId', 'Only open tasks can be executed. Reopen the task first.');
     }
-    if ((await this.deps.tracker.activeForTask(task.id)) !== null) {
+    if (await this.blockedByActiveRun(task.id, options.allowActive)) {
       throw new AtlasError('TASK_EXECUTION_ACTIVE');
     }
 

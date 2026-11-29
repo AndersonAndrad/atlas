@@ -103,6 +103,47 @@ describe('SqliteTeamExecutionRepository (SDD-026 Task 02)', () => {
     expect((await repository.listActive()).map((item) => item.id)).toEqual([id(2)]);
   });
 
+  it('round-trips the wave fields of SDD-028 and reads rows stored before them', async () => {
+    const base = team(1);
+    const stage = base.stages[0]!;
+    const parallel = team(1, {
+      runningStages: [0, 1],
+      stages: [
+        {
+          ...stage,
+          wave: 1,
+          seenAt: at(3),
+          attention: { reason: 'quiet', since: at(1), notifiedAt: at(6) },
+          launchError: null,
+          acceptedAt: null,
+        },
+        {
+          ...stage,
+          role: 'frontend',
+          status: 'FAILED',
+          wave: 1,
+          terminalId: null,
+          executionIds: [],
+          sessionIds: [],
+          seenAt: null,
+          attention: null,
+          launchError: 'Claude Code is not installed.',
+          acceptedAt: at(7),
+        },
+      ],
+    });
+    await repository.insert(parallel);
+    expect(await repository.get(id(1))).toEqual(parallel);
+
+    // A 0.56.0 row: the JSON has none of the new fields, and none are invented on read.
+    await repository.insert(team(2));
+    const legacy = await repository.get(id(2));
+    expect(legacy).toEqual(team(2));
+    expect(legacy).not.toHaveProperty('runningStages');
+    expect(legacy!.stages[0]).not.toHaveProperty('wave');
+    expect(legacy!.stages[0]).not.toHaveProperty('attention');
+  });
+
   it('follows its task: moved with a removed project, deleted with the task', async () => {
     await repository.insert(team(1));
     await new SqliteContextRepository(db).reassignProject(PROJECT, '/work/app');

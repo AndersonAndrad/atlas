@@ -2,6 +2,8 @@ import {
   TEAM_ROLE_LABELS,
   TEAM_ROLE_ORDER,
   TEAM_STAGES_MAX,
+  TEAM_WAVE_MAX,
+  teamWaves,
   type AiProvider,
   type ContextTask,
   type DecisionRecord,
@@ -316,6 +318,8 @@ export interface StageObjectiveInput {
   index: number;
   /** Earlier stages that ended, with what Git shows they changed. */
   previous: readonly Pick<TeamStage, 'role' | 'status' | 'changedFiles' | 'commits'>[];
+  /** Members of the same wave, working at the same time in the same folder (SDD-028). */
+  alongside?: readonly { role: TeamRole; files: readonly string[] }[];
 }
 
 /**
@@ -349,6 +353,22 @@ export function stageObjective(input: StageObjectiveInput): string {
           '',
           'Do only your part; later members handle theirs. Exit the CLI when you are done.',
         ];
+  const alongside = input.alongside ?? [];
+  if (alongside.length > 0) {
+    lines.push(
+      '',
+      'These members work at the same time as you, in the same folder. Do not change their files:',
+    );
+    for (const member of alongside) {
+      const files = member.files.slice(0, 15);
+      lines.push(
+        `- ${TEAM_ROLE_LABELS[member.role]}` +
+          (files.length > 0
+            ? `: ${files.join(', ')}${member.files.length > files.length ? ', …' : ''}`
+            : ''),
+      );
+    }
+  }
   if (input.previous.length > 0) {
     lines.push('', 'Handoff from the earlier members (from Git):');
     for (const stage of input.previous) {
@@ -369,6 +389,85 @@ export function stageObjective(input: StageObjectiveInput): string {
   }
   const text = lines.join('\n');
   return text.length <= STAGE_OBJECTIVE_MAX ? text : `${text.slice(0, STAGE_OBJECTIVE_MAX - 1)}…`;
+}
+
+// Parallel waves (SDD-028) ----------------------------------------------------------
+
+/**
+ * Renumbers waves so every run of equal consecutive waves gets its own number in order, and
+ * a wave with a single member becomes null (it runs alone anyway). The result always passes
+ * `wavesAreContiguous`, whatever was removed before.
+ */
+export function normalizeWaves(waves: readonly (number | null | undefined)[]): (number | null)[] {
+  const result: (number | null)[] = waves.map(() => null);
+  const groups = teamWaves(waves.map((wave) => ({ wave: wave ?? null })));
+  let next = 1;
+  for (const group of groups) {
+    if (group.length < 2 || next > TEAM_WAVE_MAX) continue;
+    for (const index of group) result[index] = next;
+    next++;
+  }
+  return result;
+}
+
+/** Pairs of members of one wave that name a common file (SDD-028 R1), lowest first. */
+export function waveOverlaps(
+  members: readonly { wave?: number | null; files: readonly string[] }[],
+): [number, number][] {
+  const pairs: [number, number][] = [];
+  for (const group of teamWaves(members)) {
+    for (let a = 0; a < group.length; a++) {
+      const own = new Set(members[group[a]!]!.files);
+      for (let b = a + 1; b < group.length; b++) {
+        if (members[group[b]!]!.files.some((file) => own.has(file))) {
+          pairs.push([group[a]!, group[b]!]);
+        }
+      }
+    }
+  }
+  return pairs;
+}
+
+/**
+ * Removes the waves of members that name the same files, then renumbers what is left
+ * (SDD-028 Q2). Returns the waves and the pairs that were separated.
+ */
+export function separateOverlappingWaves(
+  members: readonly { wave?: number | null; files: readonly string[] }[],
+): { waves: (number | null)[]; overlaps: [number, number][] } {
+  const overlaps = waveOverlaps(members);
+  const waves = members.map((member) => member.wave ?? null);
+  for (const [a, b] of overlaps) {
+    waves[a] = null;
+    waves[b] = null;
+  }
+  return { waves: normalizeWaves(waves), overlaps };
+}
+
+/**
+ * Files a stage's assignment declares in its "Files:" lines (SDD-028), as written by
+ * `agentStageBrief` from the leader's task files. Paths only mentioned in the prose (often
+ * files every member reads) are not counted, so the check matches the leader-side one.
+ */
+export function briefFiles(brief: string | null | undefined): string[] {
+  if (brief == null) return [];
+  const found = new Set<string>();
+  for (const line of brief.split('\n')) {
+    const match = /^Files:\s*(.+)$/.exec(line.trim());
+    if (match === null) continue;
+    for (const item of match[1]!.split(',')) {
+      const file = item.trim().replace(/^\.\//, '');
+      // A name cut by the brief's length limit is not a file.
+      if (
+        file !== '' &&
+        !file.endsWith('…') &&
+        !file.startsWith('/') &&
+        !file.split('/').includes('..')
+      )
+        found.add(file);
+    }
+  }
+  return [...found];
 }
 
 /** Storage of ATLAS team executions (SQLite in the Engine). */

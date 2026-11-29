@@ -17,6 +17,7 @@ import { GitLogSettingsSection } from '@/git/components/GitLogSettingsSection';
 import { GitSettingsSection } from '@/git/components/GitSettingsSection';
 import { SessionSettingsSection } from '@/sessions/components/SessionSettingsSection';
 import { ContextBudgetSection } from '@/context/components/ContextBudgetSection';
+import { TeamSettingsSection } from '@/team/components/TeamSettingsSection';
 import { EditorSettingsSection } from '@/editor/components/EditorSettingsSection';
 import { NotificationSettingsSection } from '@/notifications/components/NotificationSettingsSection';
 import { AppInfoList } from './AppInfoList';
@@ -134,6 +135,8 @@ export function SettingsView({ preferences }: SettingsViewProps) {
           <SessionSettingsSection />
 
           <ContextBudgetSection />
+
+          <TeamSettingsSection />
 
           <section
             className="bg-card flex flex-col gap-3 rounded-lg border p-4"

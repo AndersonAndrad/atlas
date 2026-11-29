@@ -188,7 +188,7 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
       terminals().clear(id);
       return null;
     },
-    'terminals.attach': ([id, subscriberId, columns, rows]: [string, string, number, number]) =>
+    'terminals.attach': ([id, subscriberId, columns, rows]: [string, string, number?, number?]) =>
       terminals().attach(id, subscriberId, columns, rows),
     'terminals.detach': ([id, subscriberId]: [string, string]) => {
       terminals().detach(id, subscriberId);
@@ -455,12 +455,21 @@ export function createEngineDispatcher(engine: Engine): EngineDispatcher {
     'ai.approveTeamPlan': ([input]: [ApproveTeamPlanInput]) => engine.teamExecutions.approve(input),
     'ai.teamExecutions': ([target, taskId]: [ContextTarget, string]) =>
       engine.teamExecutions.list(target, taskId),
-    'ai.continueTeamExecution': ([target, id, action]: [ContextTarget, string, string]) =>
-      engine.teamExecutions.continue(target, id, action),
+    'ai.continueTeamExecution': ([target, id, action, stageIndex]: [
+      ContextTarget,
+      string,
+      string,
+      number?,
+    ]) => engine.teamExecutions.continue(target, id, action, stageIndex),
     'ai.cancelTeamExecution': ([target, id]: [ContextTarget, string]) =>
       engine.teamExecutions.cancel(target, id),
     'ai.reviewTeamExecution': ([target, id]: [ContextTarget, string]) =>
       engine.teamExecutions.review(target, id),
+    'ai.markTeamStageSeen': ([target, id, stageIndex]: [ContextTarget, string, number]) =>
+      engine.teamExecutions.markSeen(target, id, stageIndex),
+    'ai.activeTeamExecutions': () => engine.teamExecutions.active(),
+    'team.getPreferences': () => engine.teamExecutions.preferences(),
+    'team.setPreferences': ([input]: [unknown]) => engine.teamExecutions.setPreferences(input),
     'teamRequests.options': ([input]: [{ projectId: string }]) =>
       engine.teamRequests.options(input.projectId),
     'teamRequests.list': ([input]: [unknown]) => engine.teamRequests.list(input),

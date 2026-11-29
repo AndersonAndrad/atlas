@@ -11,9 +11,11 @@ import {
   Sparkles,
   Trash2,
   X,
+  BotMessageSquare,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
+import { openInAgents } from '@/agents/navigation';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -438,6 +440,17 @@ export function TeamView({
                             >
                               <ListChecks />
                               Open task
+                            </Button>
+                          )}
+                          {selected.taskId !== null && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openInAgents({ taskId: selected.taskId! })}
+                              data-testid="team-open-agents"
+                            >
+                              <BotMessageSquare />
+                              Open in Agents
                             </Button>
                           )}
                         </div>

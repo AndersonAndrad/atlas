@@ -1,6 +1,7 @@
 import {
   ACTIVE_TEAM_EXECUTION_STATUSES,
   TEAM_ROLE_LABELS,
+  currentWaveStages,
   type ContextTarget,
   type TeamContinueAction,
   type TeamExecution,
@@ -13,12 +14,13 @@ import { useEffect, useState } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { openInAgents } from '@/agents/navigation';
 import { onTerminalLifecycle } from '@/terminal/state/terminal-events';
 import { formatDateTime } from '../format';
 import { useKeyedLoad } from '../hooks/useContextData';
 import { PROVIDER_NAMES } from './ExecuteTaskDialog';
 
-const TEAM_STATUS: Record<TeamExecutionStatus, string> = {
+export const TEAM_STATUS: Record<TeamExecutionStatus, string> = {
   RUNNING: 'Team running',
   PAUSED: 'Team paused',
   CHECKING: 'Running Preflight',
@@ -26,7 +28,7 @@ const TEAM_STATUS: Record<TeamExecutionStatus, string> = {
   CANCELLED: 'Team cancelled',
 };
 
-const STAGE_STATUS: Record<TeamStageStatus, string> = {
+export const STAGE_STATUS: Record<TeamStageStatus, string> = {
   PENDING: 'waiting',
   RUNNING: 'running',
   SUCCEEDED: 'finished',
@@ -37,7 +39,7 @@ const STAGE_STATUS: Record<TeamStageStatus, string> = {
   SKIPPED: 'skipped',
 };
 
-const PAUSES: Record<TeamPauseReason, string> = {
+export const PAUSES: Record<TeamPauseReason, string> = {
   'manual-advance': 'The previous member finished. Start the next one when you are ready.',
   'stage-failed': 'A member failed. Retry it, skip it or cancel the team.',
   'stage-untracked':
@@ -79,8 +81,17 @@ export function teamLabel(execution: TeamExecution): string {
   return TEAM_STATUS[execution.status];
 }
 
-/** "Member 2 of 3 — Frontend Engineer working (Claude Code)", or null when none is current. */
+/**
+ * "Member 2 of 3 — Frontend Engineer working (Claude Code)", or for a wave of several members
+ * "Wave 1 — 2 of 3 members working"; null when none is current.
+ */
 export function teamHeadline(execution: TeamExecution): string | null {
+  const wave = currentWaveStages(execution);
+  if (wave.length > 1) {
+    const working = wave.filter((index) => execution.stages[index]?.status === 'RUNNING').length;
+    const label = execution.stages[wave[0]!]?.wave;
+    return `${label != null ? `Wave ${label}` : 'Current wave'} — ${working} of ${wave.length} members working`;
+  }
   const index = execution.currentStage;
   if (index === null) return null;
   const stage = execution.stages[index]!;
@@ -105,7 +116,9 @@ function watchTerminal(execution: TeamExecution): string | null {
 }
 
 /** The pause's choices: what continuing, retrying or skipping means here. */
-function choices(execution: TeamExecution): { action: TeamContinueAction; label: string }[] {
+export function teamChoices(
+  execution: TeamExecution,
+): { action: TeamContinueAction; label: string }[] {
   if (execution.status !== 'PAUSED') return [];
   if (execution.currentStage === null) {
     return [
@@ -186,12 +199,13 @@ export function TeamExecutions({ target, executions, onOpenTerminal }: TeamExecu
                   key={stage.role}
                   className={cn(
                     'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs',
-                    execution.currentStage === index && 'font-medium',
+                    currentWaveStages(execution).includes(index) && 'font-medium',
                   )}
                   data-testid="team-stage-status"
                 >
                   <span>
                     {index + 1}. {TEAM_ROLE_LABELS[stage.role]}
+                    {stage.wave != null ? ` · wave ${stage.wave}` : ''}
                   </span>
                   <span className="text-muted-foreground">
                     {PROVIDER_NAMES[stage.provider]} · {stage.profileName ?? 'default account'}
@@ -282,7 +296,17 @@ export function TeamExecutions({ target, executions, onOpenTerminal }: TeamExecu
                   Watch team
                 </Button>
               )}
-              {choices(execution).map((choice) => (
+              {active && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => openInAgents({ teamExecutionId: execution.id })}
+                  data-testid="team-open-agents"
+                >
+                  Open in Agents
+                </Button>
+              )}
+              {teamChoices(execution).map((choice) => (
                 <Button
                   key={choice.action}
                   size="xs"

@@ -101,6 +101,35 @@ describe('AI Team requests in SQLite (migration v26)', () => {
     expect(await store.get(id(2))).toBeNull();
   });
 
+  it("keeps each agent's wave in a stored plan and reads plans stored without waves (SDD-028)", async () => {
+    const agent = (key: string, wave?: number | null) => ({
+      key,
+      role: 'backend' as const,
+      reason: 'r',
+      brief: 'b',
+      tasks: [],
+      ...(wave === undefined ? {} : { wave }),
+    });
+    const plan = (agents: ReturnType<typeof agent>[]) => ({
+      summary: 's',
+      agents,
+      risks: [],
+      questions: [],
+      warnings: [],
+    });
+    const waved = request(id(1), {
+      status: 'PLANNED',
+      plan: plan([agent('agent-1', 1), agent('agent-2', 1), agent('agent-3', null)]),
+    });
+    const legacy = request(id(2), { status: 'PLANNED', plan: plan([agent('agent-1')]) });
+    await store.insert(waved);
+    await store.insert(legacy);
+    expect((await store.get(id(1)))?.plan?.agents.map((item) => item.wave)).toEqual([1, 1, null]);
+    const read = await store.get(id(2));
+    expect(read).toEqual(legacy);
+    expect(read?.plan?.agents[0]).not.toHaveProperty('wave');
+  });
+
   it('removes requests with their project and refuses unknown statuses', async () => {
     await store.insert(request(id(1)));
     db.prepare('DELETE FROM projects WHERE id = ?').run(PROJECT);

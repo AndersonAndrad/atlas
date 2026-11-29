@@ -4,15 +4,20 @@ import {
   ExecuteTeamRequestSchema,
   ListTeamRequestsSchema,
   TEAM_LEADER_TIMEOUT_MINUTES,
+  TEAM_ROLE_LABELS,
   TeamRequestIdSchema,
   UpdateTeamRequestSchema,
+  TEAM_WAVE_ORDER_MESSAGE,
   parseInput,
+  wavesAreContiguous,
   type AiProvider,
   type ApproveTeamPlanInput,
   type ProjectWorktree,
   type TeamAdvanceMode,
   type TeamExecution,
   type TeamExecutionStatus,
+  type TeamLeaderPlan,
+  type TeamPlanAgent,
   type TeamRequest,
   type TeamRequestLeader,
   type TeamRequestOptions,
@@ -25,15 +30,68 @@ import {
   buildTeamLeaderPrompt,
   keepAgents,
   parseTeamLeaderAnswer,
+  planWaves,
   teamTaskObjective,
 } from './team-request.js';
+import { waveOverlaps } from './team-plan.js';
 
 const PROVIDER_NAMES: Record<AiProvider, string> = { claude: 'Claude Code', codex: 'Codex' };
+
+/**
+ * The waves of the kept agents, in the plan's order (SDD-028). Without any choice of the user,
+ * the leader's waves are separated again, because the tasks of left-out agents move to kept
+ * ones. Otherwise each agent takes the user's wave, or the leader's when the user left it
+ * unset, and the grouping is refused when out of order or when agents of one wave name the
+ * same files.
+ */
+function keptAgentWaves(
+  plan: TeamLeaderPlan,
+  choices: readonly { key: string; wave?: number | null }[],
+): (number | null)[] {
+  const order = plan.agents.map((agent) => agent.key);
+  const chosen = [...choices].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+  const agents: TeamPlanAgent[] = keepAgents(
+    plan,
+    chosen.map((choice) => choice.key),
+  );
+  if (!chosen.some((choice) => choice.wave !== undefined)) {
+    return planWaves(
+      agents,
+      agents.map((agent) => agent.wave ?? null),
+      [],
+    );
+  }
+  const waves = agents.map((agent) => {
+    const choice = chosen.find((item) => item.key === agent.key)?.wave;
+    return choice === undefined ? (agent.wave ?? null) : choice;
+  });
+  if (!wavesAreContiguous(waves)) throw invalid('agents', TEAM_WAVE_ORDER_MESSAGE);
+  const overlap = waveOverlaps(
+    agents.map((agent, index) => ({
+      wave: waves[index],
+      files: agent.tasks.flatMap((task) => task.files),
+    })),
+  )[0];
+  if (overlap !== undefined) {
+    const [a, b] = overlap;
+    throw invalid(
+      'agents',
+      `Agents ${TEAM_ROLE_LABELS[agents[a]!.role]} and ${TEAM_ROLE_LABELS[agents[b]!.role]} name the same files. Put them in different waves.`,
+    );
+  }
+  return waves;
+}
 
 /** The user's Run team choice, kept while the worktree is prepared (PLAN-067). */
 interface PendingExecution {
   executionRequestId: string;
-  agents: { key: string; provider: AiProvider; profileId: string | null }[];
+  agents: {
+    key: string;
+    provider: AiProvider;
+    profileId: string | null;
+    /** The user's grouping (SDD-028); absent: the leader's. */
+    wave?: number | null;
+  }[];
   advance: TeamAdvanceMode;
 }
 
@@ -289,6 +347,8 @@ export class TeamRequestService {
         (agent) => !plan.agents.some((item) => item.key === agent.key),
       );
       if (unknown !== undefined) throw invalid('agents', 'The plan changed. Review it again.');
+      // Checked before anything starts: a worktree setup would only report it later.
+      keptAgentWaves(plan, value.agents);
       const pending: PendingExecution = {
         executionRequestId: value.executionRequestId,
         agents: value.agents,
@@ -408,17 +468,20 @@ export class TeamRequestService {
       ).id;
     const executed: StoredTeamRequest = { ...request, taskId, updatedAt: this.now() };
     await this.deps.store.update(executed);
+    const waves = keptAgentWaves(plan, chosen);
     const team = await this.deps.teams.approve({
       requestId: pending.executionRequestId,
       target: { projectId: project.id },
       taskId,
-      stages: agents.map((agent) => {
+      stages: agents.map((agent, index) => {
         const choice = chosen.find((item) => item.key === agent.key)!;
+        const wave = waves[index] ?? null;
         return {
           role: agent.role,
           provider: choice.provider,
           ...(choice.profileId === null ? {} : { profileId: choice.profileId }),
           brief: agentStageBrief(agent),
+          ...(wave === null ? {} : { wave }),
         };
       }),
       advance: pending.advance,

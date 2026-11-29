@@ -142,6 +142,11 @@ pnpm test:e2e      # builds, then runs Electron end-to-end tests (Playwright)
 All tests use isolated temporary directories and databases. Terminal tests run real
 shells only with harmless commands, an empty temporary `HOME` and `/bin/bash`.
 
+End-to-end runs stay in the background: windows are never shown, never take focus and stay
+out of the Dock, and Electron uses a mock keychain, so macOS does not ask for one in the
+empty `HOME`. Run with `ATLAS_E2E_BACKGROUND=0` to watch the windows, for example while
+debugging a failing test. The variable has no effect on packaged builds.
+
 ## Documentation
 
 - `docs/ARCHITECTURE.md` — modules, boundaries, persistence, security model

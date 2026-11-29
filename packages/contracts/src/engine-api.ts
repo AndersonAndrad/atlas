@@ -1,7 +1,10 @@
 import {
   ApproveTeamPlanSchema,
   TeamContinueActionSchema,
+  TeamPreferencesSchema,
+  TeamStageIndexSchema,
   type TeamExecution,
+  type TeamPreferences,
   type TeamProposal,
 } from './team.js';
 import {
@@ -434,11 +437,12 @@ export const ENGINE_METHOD_PARAMS = {
   'terminals.dismiss': z.tuple([TerminalId]),
   'terminals.closeInfo': z.tuple([TerminalId]),
   'terminals.clear': z.tuple([TerminalId]),
+  // Without a size the view follows the session's size and never resizes the PTY (SDD-028).
   'terminals.attach': z.tuple([
     TerminalId,
     SubscriberIdSchema,
-    TerminalColumnsSchema,
-    TerminalRowsSchema,
+    TerminalColumnsSchema.optional(),
+    TerminalRowsSchema.optional(),
   ]),
   'terminals.detach': z.tuple([TerminalId, SubscriberIdSchema]),
   'terminals.detachSubscriber': z.tuple([SubscriberIdSchema]),
@@ -573,9 +577,19 @@ export const ENGINE_METHOD_PARAMS = {
   'ai.teamProposal': z.tuple([Target, Uuid]),
   'ai.approveTeamPlan': z.tuple([ApproveTeamPlanSchema]),
   'ai.teamExecutions': z.tuple([Target, Uuid]),
-  'ai.continueTeamExecution': z.tuple([Target, Uuid, TeamContinueActionSchema]),
+  'ai.continueTeamExecution': z.tuple([
+    Target,
+    Uuid,
+    TeamContinueActionSchema,
+    TeamStageIndexSchema.optional(),
+  ]),
   'ai.cancelTeamExecution': z.tuple([Target, Uuid]),
   'ai.reviewTeamExecution': z.tuple([Target, Uuid]),
+  // Parallel waves, attention and the Agents console (SDD-028); desktop only.
+  'ai.markTeamStageSeen': z.tuple([Target, Uuid, TeamStageIndexSchema]),
+  'ai.activeTeamExecutions': z.tuple([]),
+  'team.getPreferences': z.tuple([]),
+  'team.setPreferences': z.tuple([TeamPreferencesSchema]),
   // AI Team (PLAN-066); desktop only. The services validate every input again.
   'teamRequests.options': z.tuple([ListTeamRequestsSchema]),
   'teamRequests.list': z.tuple([ListTeamRequestsSchema]),
@@ -969,6 +983,10 @@ export interface EngineMethodResults {
   'ai.continueTeamExecution': TeamExecution;
   'ai.cancelTeamExecution': TeamExecution;
   'ai.reviewTeamExecution': TeamExecution;
+  'ai.markTeamStageSeen': TeamExecution;
+  'ai.activeTeamExecutions': TeamExecution[];
+  'team.getPreferences': TeamPreferences;
+  'team.setPreferences': TeamPreferences;
   'teamRequests.options': TeamRequestOptions;
   'teamRequests.list': TeamRequest[];
   'teamRequests.create': TeamRequest;

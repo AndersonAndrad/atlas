@@ -163,7 +163,7 @@ import { createGitExecutor, createGitRunner } from './git/git-runner.js';
 import { captureLoginShellEnvironment } from './adapters/login-shell-environment.js';
 import { LlmSessionTracker } from './llm-session-tracker.js';
 import { TaskExecutionService, type PreparedAiLaunch } from './task-executions.js';
-import { TeamExecutionService } from './team-executions.js';
+import { TEAM_ATTENTION_INTERVAL_MS, TeamExecutionService } from './team-executions.js';
 import { ClaudeAuthStatusReader, CodexAppServerReader } from './adapters/usage-cli.js';
 import { ClaudeStatusInbox } from './usage-inbox.js';
 import { ShellPreflightExecutor } from './adapters/preflight-executor.js';
@@ -1022,6 +1022,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
     onChange: () => terminals?.publish({ type: 'llm-usage' }),
   });
   let usageTimer: ReturnType<typeof setInterval> | undefined;
+  let teamAttentionTimer: ReturnType<typeof setInterval> | undefined;
   const collectUsage = () =>
     void usage
       .refreshDue()
@@ -1797,6 +1798,19 @@ export function createEngine(options: EngineOptions = {}): Engine {
         worktrees.workingDirectory(worktreeId, projectId),
       branch: async (worktreeId) => (await worktrees.get(worktreeId))?.branch ?? null,
     },
+    // Attention (SDD-028): output times live in the terminal runtime, reviews in the activity.
+    terminals: {
+      lastOutputAt: (terminalId) => terminals?.lastOutputAt(terminalId) ?? null,
+      reviewedAt: (terminalId) => {
+        const summary = terminalActivity.summary(terminalId);
+        const times = [summary.reviewed, ...summary.activities]
+          .map((activity) => activity?.acknowledgedAt ?? null)
+          .filter((value): value is string => value !== null)
+          .map((value) => new Date(value).getTime());
+        return times.length === 0 ? null : new Date(Math.max(...times));
+      },
+    },
+    settings,
     publishNotification: (input) => notifications.publish(input).then(() => undefined),
     onChange: (execution) => terminals?.publish({ type: 'team-execution', execution }),
     generateId: randomUUID,
@@ -2365,6 +2379,15 @@ export function createEngine(options: EngineOptions = {}): Engine {
             error: describeError(error),
           }),
         );
+        // Members that went quiet or ended unseen ask for attention (SDD-028).
+        teamAttentionTimer = setInterval(() => {
+          void teamExecutions
+            .checkAttention()
+            .catch((error: unknown) =>
+              logger.warn('Team attention could not be checked', { error: describeError(error) }),
+            );
+        }, TEAM_ATTENTION_INTERVAL_MS);
+        teamAttentionTimer.unref?.();
         // Recording LLM sessions is a convenience: it never keeps the Engine from starting.
         try {
           await closeOrphanedLlmSessions().catch((error: unknown) =>
@@ -2529,6 +2552,7 @@ export function createEngine(options: EngineOptions = {}): Engine {
       const gitDeadline = Date.now() + GIT_SHUTDOWN_TIMEOUT_MS;
       if (ownsExecution) {
         if (usageTimer !== undefined) clearInterval(usageTimer);
+        if (teamAttentionTimer !== undefined) clearInterval(teamAttentionTimer);
         pullRequestWatcher.stop();
         appBuilds.stopFollowing();
         await usageInbox.close();

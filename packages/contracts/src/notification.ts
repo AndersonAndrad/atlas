@@ -70,6 +70,12 @@ export const NotificationActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pull-requests') }),
   /** An app build in the App Builds view (PLAN-069). */
   z.object({ type: z.literal('app-build'), buildId: z.uuid(), projectId: z.uuid() }),
+  /** A member of an AI team in the Agents console (SDD-028); the grid when it is gone. */
+  z.object({
+    type: z.literal('agents-console'),
+    teamExecutionId: z.uuid(),
+    stageIndex: z.number().int().min(0).max(5),
+  }),
 ]);
 export type NotificationAction = z.infer<typeof NotificationActionSchema>;
 
