@@ -30,12 +30,11 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -48,7 +47,7 @@ import {
   accountLabel,
   appKey,
   artifactFileName,
-  groupAppsByProject,
+  appPickerItems,
   pickApp,
   skippedProjectsLabel,
   statusTone,
@@ -335,7 +334,7 @@ export function AppBuildsView({ projects }: { projects: ReturnType<typeof usePro
       ? null
       : pickApp(overview.apps, selectedKey, projects.selected?.project.id ?? null);
   const app = overview?.apps.find((item) => appKey(item) === activeKey) ?? null;
-  const groups = useMemo(() => groupAppsByProject(overview?.apps ?? []), [overview]);
+  const appItems = useMemo(() => appPickerItems(overview?.apps ?? []), [overview]);
   // Only the newest request of each kind may change the screen.
   const overviewRequest = useRef(0);
   const buildsRequest = useRef(0);
@@ -495,27 +494,16 @@ export function AppBuildsView({ projects }: { projects: ReturnType<typeof usePro
                 <>
                   <div className="flex flex-wrap items-center gap-2">
                     {overview.apps.length > 1 ? (
-                      <Select value={activeKey ?? undefined} onValueChange={setSelectedKey}>
-                        <SelectTrigger
-                          className="h-8 w-full min-w-0 sm:w-72"
-                          aria-label="App"
-                          data-testid="app-builds-app"
-                        >
-                          <SelectValue placeholder="Choose an app" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {groups.map((group) => (
-                            <SelectGroup key={group.projectId}>
-                              <SelectLabel>{group.projectName}</SelectLabel>
-                              {group.apps.map((item) => (
-                                <SelectItem key={appKey(item)} value={appKey(item)}>
-                                  {item.name} {item.appDir && `(${item.appDir})`}
-                                </SelectItem>
-                              ))}
-                            </SelectGroup>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <ProjectPickerField
+                        className="h-8 w-full min-w-0 sm:w-72"
+                        aria-label="App"
+                        data-testid="app-builds-app"
+                        placeholder="Choose an app"
+                        searchPlaceholder="Search apps…"
+                        items={appItems}
+                        value={activeKey}
+                        onValueChange={setSelectedKey}
+                      />
                     ) : null}
                     <span
                       className="min-w-0 flex-1 truncate text-sm"

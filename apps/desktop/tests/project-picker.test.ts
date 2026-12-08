@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   pickerSections,
   projectPickerItems,
+  repositoryPickerItems,
   type PickerItem,
 } from '../src/renderer/src/components/project-picker/picker-items';
+import type { GitRepositoryEntry } from '@atlas/contracts';
 import type { ProjectDetails } from '../src/renderer/src/types';
 
 const project = (id: string, name: string, available = true) =>
@@ -85,6 +87,66 @@ describe('projectPickerItems', () => {
     ).toEqual([
       { value: 'project:a', label: 'Alpha', projectId: 'a' },
       { value: 'project:b', label: 'Beta', projectId: 'b', detail: 'Unavailable', disabled: true },
+    ]);
+  });
+});
+
+describe('repositoryPickerItems', () => {
+  const repository = (
+    root: string,
+    name: string,
+    projectIds: string[] = [],
+  ): GitRepositoryEntry => ({
+    repositoryRoot: root,
+    name,
+    projectIds,
+    terminalIds: [],
+  });
+
+  it('values repositories by root and links the first project for "Recently opened"', () => {
+    expect(
+      repositoryPickerItems([
+        repository('/work/atlas', 'atlas', ['p1', 'p2']),
+        repository('/tmp/ia-team-d108ea', 'ia-team-d108ea'),
+      ]),
+    ).toEqual([
+      {
+        value: '/work/atlas',
+        label: 'atlas',
+        section: 'Repositories',
+        icon: 'repository',
+        projectId: 'p1',
+      },
+      {
+        value: '/tmp/ia-team-d108ea',
+        label: 'ia-team-d108ea',
+        section: 'Repositories',
+        icon: 'repository',
+      },
+    ]);
+  });
+
+  it('shows the folder of repositories that share a name', () => {
+    const items = repositoryPickerItems([
+      repository('/work/a/backend', 'backend'),
+      repository('/work/b/backend', 'backend'),
+      repository('/work/web', 'web'),
+    ]);
+    expect(items.map((entry) => entry.detail)).toEqual([
+      '/work/a/backend',
+      '/work/b/backend',
+      undefined,
+    ]);
+  });
+
+  it('lists a recently opened project repository first', () => {
+    const items = repositoryPickerItems([
+      repository('/work/a', 'a', ['pa']),
+      repository('/work/b', 'b', ['pb']),
+    ]);
+    expect(pickerSections(items, '', ['pb']).map((section) => section.label)).toEqual([
+      'Recently opened',
+      'Repositories',
     ]);
   });
 });

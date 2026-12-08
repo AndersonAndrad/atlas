@@ -4,7 +4,7 @@ import {
   accountLabel,
   appKey,
   artifactFileName,
-  groupAppsByProject,
+  appPickerItems,
   pickApp,
   skippedProjectsLabel,
   validated,
@@ -86,13 +86,13 @@ describe('account-first app picker (PLAN-073)', () => {
     expect(appKey(apps[1]!)).not.toBe(appKey(apps[2]!));
   });
 
-  it('groups apps by project in the order received', () => {
-    const groups = groupAppsByProject(apps);
-    expect(groups.map((group) => [group.projectName, group.apps.length])).toEqual([
-      ['alpha', 2],
-      ['beta', 1],
+  it('lists apps in the picker under their project, in the order received', () => {
+    expect(appPickerItems(apps)).toEqual([
+      { value: appKey(apps[0]!), label: 'alpha', section: 'alpha' },
+      { value: appKey(apps[1]!), label: 'apps/mobile', section: 'alpha', detail: 'apps/mobile' },
+      { value: appKey(apps[2]!), label: 'apps/mobile', section: 'beta', detail: 'apps/mobile' },
     ]);
-    expect(groupAppsByProject([])).toEqual([]);
+    expect(appPickerItems([])).toEqual([]);
   });
 
   it('keeps the picked app while it is listed', () => {

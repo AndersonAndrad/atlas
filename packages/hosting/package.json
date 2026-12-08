@@ -1,6 +1,6 @@
 {
   "name": "@atlas/hosting",
-  "version": "0.59.0",
+  "version": "0.59.2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",

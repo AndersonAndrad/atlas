@@ -1158,6 +1158,20 @@ test('approves everything at once, keeps the typed message and amends the last c
   // Include all selects every file, unstaged and new ones, without leaving the dialog.
   await dialog.getByTestId('commit-include-all').click();
   await expect(dialog.getByTestId('commit-file-count')).toHaveText('2 files');
+  // Only counts, never the paths (PLAN-086); nothing stays out once everything is included.
+  await expect(dialog.getByTestId('commit-will-stage')).toHaveText(
+    'Will stage 2 files before committing.',
+  );
+  await expect(dialog.getByTestId('commit-left-out')).toBeHidden();
+  await dialog.getByRole('checkbox', { name: 'Include notes.txt' }).click();
+  await expect(dialog.getByTestId('commit-will-stage')).toHaveText(
+    'Will stage 1 file before committing.',
+  );
+  await expect(dialog.getByTestId('commit-left-out')).toHaveText(
+    'Some changes stay out of this commit.',
+  );
+  await dialog.getByTestId('commit-include-all').click();
+  await expect(dialog.getByTestId('commit-left-out')).toBeHidden();
 
   // Amend joins them to the last commit (not pushed yet) and keeps its message.
   await dialog.getByRole('checkbox', { name: /Amend the last commit/ }).click();

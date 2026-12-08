@@ -614,9 +614,15 @@ export function CommitDialog({
               );
             })}
           </ul>
+          {/* Counts only: the list above already names each file (PLAN-086). */}
           {toStage.length > 0 && (
             <p className="text-warning text-xs" data-testid="commit-will-stage">
-              Will stage before committing: {toStage.map((file) => file.path).join(', ')}
+              Will stage {plural(toStage.length, 'file')} before committing.
+            </p>
+          )}
+          {leftOut > 0 && (
+            <p className="text-muted-foreground text-xs" data-testid="commit-left-out">
+              Some changes stay out of this commit.
             </p>
           )}
         </section>

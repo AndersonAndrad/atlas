@@ -1,3 +1,4 @@
+import type { GitRepositoryEntry } from '@atlas/contracts';
 import { filterByName } from '@/terminal/state/project-navigation';
 import type { ProjectDetails } from '@/types';
 
@@ -84,6 +85,30 @@ export function projectPickerItems(
       projectId: project.id,
       ...(unavailable ? { detail: 'Unavailable' } : {}),
       ...(unavailable && options.disableUnavailable === true ? { disabled: true } : {}),
+    };
+  });
+}
+
+/** Heading of the Git repositories of a repository picker. */
+export const REPOSITORIES_SECTION = 'Repositories';
+
+/**
+ * The Git repositories as picker items, valued by repository root. A repository of a
+ * registered project can be listed under "Recently opened"; repositories sharing a name
+ * show their folder, so they can be told apart.
+ */
+export function repositoryPickerItems(entries: readonly GitRepositoryEntry[]): PickerItem[] {
+  const counts = new Map<string, number>();
+  for (const entry of entries) counts.set(entry.name, (counts.get(entry.name) ?? 0) + 1);
+  return entries.map((entry) => {
+    const projectId = entry.projectIds[0];
+    return {
+      value: entry.repositoryRoot,
+      label: entry.name,
+      section: REPOSITORIES_SECTION,
+      icon: 'repository',
+      ...(projectId === undefined ? {} : { projectId }),
+      ...((counts.get(entry.name) ?? 0) > 1 ? { detail: entry.repositoryRoot } : {}),
     };
   });
 }

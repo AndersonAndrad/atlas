@@ -18,6 +18,8 @@ import {
 import { useEffect, useState } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
 import { relativeTime } from '@/components/git/git-format';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { repositoryPickerItems } from '@/components/project-picker/picker-items';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -41,13 +43,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { isActive, nextToReview } from '../format';
 import {
   useGitDiff,
@@ -241,6 +236,7 @@ export function GitView({ request, onRequestHandled, onOpenPreflight }: GitViewP
       : null;
   const { diff, error: diffError } = useGitDiff(repositoryRoot, shownSelection, tree?.inspectedAt);
 
+  const repositoryItems = repositoryPickerItems(repositories ?? []);
   const choose = (root: string) => {
     setPending(null);
     setChosenRoot(root);
@@ -340,24 +336,16 @@ export function GitView({ request, onRequestHandled, onOpenPreflight }: GitViewP
         <h1 className="text-lg font-semibold">Git</h1>
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
           {repositories !== null && repositories.length > 0 && (
-            <Select value={repositoryRoot ?? undefined} onValueChange={choose}>
-              <SelectTrigger
-                className="w-64 min-w-0 shrink"
-                aria-label="Repository"
-                data-testid="git-repository-select"
-              >
-                <SelectValue placeholder="Repository" />
-              </SelectTrigger>
-              <SelectContent>
-                {repositories.map((entry) => (
-                  <SelectItem key={entry.repositoryRoot} value={entry.repositoryRoot}>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate">{entry.name}</span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ProjectPickerField
+              className="w-64 min-w-0 shrink"
+              aria-label="Repository"
+              data-testid="git-repository-select"
+              placeholder="Repository"
+              searchPlaceholder="Search repositories…"
+              items={repositoryItems}
+              value={repositoryRoot}
+              onValueChange={choose}
+            />
           )}
           {onOpenPreflight && preflightProjectId !== undefined && (
             <Button

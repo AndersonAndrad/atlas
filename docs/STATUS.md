@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-12-07 — PLAN-085 (one searchable project picker everywhere).
+Last updated: 2026-12-07 — PLAN-086 (commit dialog counts the files to stage).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -103,6 +103,32 @@ shows when a program holds the mouse and can release it; "Always select text wit
 is implemented and awaits approval. Version 0.59.0 (schema v28). PLAN-085 (every project
 choice uses the searchable picker of the project command palette) is implemented and awaits
 approval.
+Version 0.59.1. PLAN-086 (the commit dialog counts the files to stage instead of naming them)
+is implemented and awaits approval.
+Version 0.59.2. PLAN-087 (the Git repository and App Builds app choices also use the project
+picker) is implemented and awaits approval.
+
+## PLAN-087 — Git repository and App Builds app in the project picker
+
+- Approved 2026-12-08 by Anderson Andrade ("sim, faz A + B + C"): A (Git repository),
+  B (App Builds app), C (tests and version). Presented risks: repositories without a project
+  (terminal-only worktrees) never appear under "Recently opened"; the Git field is still shown
+  only when a repository exists.
+- Git: the repository select became the picker field ("Search repositories…", section
+  "Repositories", Git icon). A repository of a project is listed under "Recently opened";
+  repositories sharing a name show their folder.
+- App Builds: the app select became the picker field ("Search apps…"); each project is a
+  section with its apps, the app folder as detail.
+- Not changed: multi-choice checklists and the Projects drawer.
+- No dependency, schema, Engine, IPC or contract change; rollback is reverting the renderer.
+
+## PLAN-086 — Commit dialog counts the files to stage
+
+- Approved 2026-12-07 by Anderson Andrade ("pode sim"), recommended option: always a count.
+- Under the file list, "Will stage before committing:" no longer names every path; it reads
+  "Will stage N files before committing." When any change stays out of the commit (a file not
+  included, a staged file to unstage, or unstaged lines not added), "Some changes stay out of
+  this commit." appears, without naming them. What is committed does not change.
 
 ## PLAN-085 — One project picker everywhere
 

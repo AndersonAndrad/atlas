@@ -149,14 +149,19 @@ test('shows the account and the apps of every project with none selected', async
   // The first app of the first project (by name) is shown until the user picks another.
   await expect(view.getByTestId('app-builds-app-project')).toHaveText('alpha');
 
+  // The apps are chosen in the project picker window, listed under their project (PLAN-087).
   await view.getByTestId('app-builds-app').click();
-  const options = page.getByRole('option');
-  await expect(options).toHaveText([
-    'Alpha Driver (apps/driver)',
-    'Alpha Rider (apps/rider)',
+  const picker = page.getByTestId('project-picker');
+  await expect(picker.getByRole('combobox', { name: 'Search apps…' })).toBeFocused();
+  await expect(picker.getByRole('group', { name: 'alpha' }).getByRole('option')).toHaveText([
+    'Alpha Driverapps/driver',
+    'Alpha Riderapps/rider',
+  ]);
+  await expect(picker.getByRole('group', { name: 'beta' }).getByRole('option')).toHaveText([
     'Beta',
   ]);
-  await page.getByRole('option', { name: 'Beta' }).click();
+  await picker.getByRole('option', { name: 'Beta' }).click();
+  await expect(picker).toBeHidden();
   await expect(view.getByTestId('app-builds-app-project')).toHaveText('beta');
   await expect(view.getByText('No builds yet.')).toBeVisible({ timeout: 20_000 });
 

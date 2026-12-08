@@ -6,6 +6,7 @@ import type {
   AppBuildsSkippedProject,
   ExpoApp,
 } from '@atlas/contracts';
+import type { PickerItem } from '@/components/project-picker/picker-items';
 
 export const STATUS_LABELS: Record<AppBuildStatus, string> = {
   NEW: 'New',
@@ -57,21 +58,17 @@ export const validated = (build: AppBuild) =>
 export const appKey = (app: Pick<ExpoApp, 'projectId' | 'appDir'>) =>
   `${app.projectId}:${app.appDir}`;
 
-export interface AppGroup {
-  projectId: string;
-  projectName: string;
-  apps: AccountExpoApp[];
-}
-
-/** Groups the account apps by project, keeping the order the Engine sent. */
-export function groupAppsByProject(apps: readonly AccountExpoApp[]): AppGroup[] {
-  const groups: AppGroup[] = [];
-  for (const app of apps) {
-    const last = groups.at(-1);
-    if (last?.projectId === app.projectId) last.apps.push(app);
-    else groups.push({ projectId: app.projectId, projectName: app.projectName, apps: [app] });
-  }
-  return groups;
+/**
+ * The account apps as picker items, valued by app key and listed under their project's
+ * name, in the order the Engine sent them.
+ */
+export function appPickerItems(apps: readonly AccountExpoApp[]): PickerItem[] {
+  return apps.map((app) => ({
+    value: appKey(app),
+    label: app.name,
+    section: app.projectName,
+    ...(app.appDir === '' ? {} : { detail: app.appDir }),
+  }));
 }
 
 /**
