@@ -91,3 +91,59 @@ test('the drawer and the palette open from their shortcuts in any view and close
   await page.getByTestId('project-palette').getByRole('button', { name: 'Close' }).click();
   await expect(page.getByTestId('project-palette')).toBeHidden();
 });
+
+test('every project choice uses the searchable project picker (PLAN-085)', async ({ atlas }) => {
+  atlas.cli('project', 'add', atlas.workspace('alpha'));
+  atlas.cli('project', 'add', atlas.workspace('beta'));
+  const { page } = await atlas.launch();
+  await navigate(page, 'Terminals');
+  const sidebar = page.getByRole('navigation', { name: 'Terminal groups' });
+
+  // Escape closes the picker and gives the keyboard back to the menu button.
+  const moreWays = page.getByRole('button', { name: 'More ways to open a terminal' });
+  await moreWays.click();
+  await page.getByRole('menuitem', { name: 'Open in project…' }).click();
+  const picker = page.getByTestId('terminal-project-picker');
+  await expect(picker.getByRole('combobox', { name: 'Search projects…' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await expect(moreWays).toBeFocused();
+
+  // Without actions, choosing a project closes the picker and opens the terminal in it.
+  await moreWays.click();
+  await page.getByRole('menuitem', { name: 'Open in project…' }).click();
+  await expect(picker.getByRole('combobox', { name: 'Search projects…' })).toBeFocused();
+  await expect(picker.getByRole('option')).toHaveText(['alpha', 'beta']);
+  await page.keyboard.type('bet');
+  await page.keyboard.press('Enter');
+  await expect(picker).toBeHidden();
+  await expect(sidebar.getByTestId('sidebar-terminal')).toHaveCount(1);
+  await expect(sidebar.getByTestId('sidebar-terminal')).toContainText('beta');
+
+  // A terminal is associated through the same picker, which offers "No project" first.
+  const terminal = sidebar.getByTestId('sidebar-terminal').first();
+  await terminal.getByRole('button', { name: /^Actions for / }).click();
+  await page.getByTestId('terminal-actions').getByRole('menuitem', { name: 'Project…' }).click();
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole('option').first()).toHaveText('No project (standalone)');
+  await expect(picker.getByRole('option', { name: 'beta' })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  await picker.getByRole('option', { name: 'alpha' }).click();
+  await expect(picker).toBeHidden();
+  await expect(terminal).toContainText('alpha');
+
+  // Form fields and filters open it too, with their own choices pinned first.
+  await navigate(page, 'Operations');
+  const filter = page.getByRole('combobox', { name: 'Project filter' });
+  await expect(filter).toHaveText('All projects');
+  await filter.click();
+  const filterPicker = page.getByTestId('project-picker');
+  await expect(filterPicker.getByRole('option').first()).toHaveText('All projects');
+  await page.keyboard.type('alp');
+  await page.keyboard.press('Enter');
+  await expect(filterPicker).toBeHidden();
+  await expect(filter).toHaveText('alpha');
+  await expect(filter).toBeFocused();
+});

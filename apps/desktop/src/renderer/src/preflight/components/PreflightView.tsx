@@ -73,6 +73,8 @@ import {
 import { AuthorizationDialog } from './AuthorizationDialog';
 import { CheckForm } from './CheckForm';
 import { RunPanel } from './RunPanel';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems, type PickerItem } from '@/components/project-picker/picker-items';
 
 export interface PreflightOpenRequest {
   projectId?: string;
@@ -89,21 +91,27 @@ const PROJECT_PREFIX = 'project:';
 type Tab = 'run' | 'checks' | 'profiles' | 'workflows' | 'history';
 
 /** What the workspace selector lists: opened workspaces and projects not opened yet. */
-function workspaceOptions(workspaces: PreflightWorkspace[], projects: ProjectDetails[]) {
+function workspaceOptions(
+  workspaces: PreflightWorkspace[],
+  projects: ProjectDetails[],
+): PickerItem[] {
   const opened = new Set(workspaces.map((workspace) => workspace.projectId).filter(Boolean));
   return [
-    ...workspaces.map((workspace) => ({
-      value: workspace.id,
-      label: workspace.name,
-      path: workspace.path,
-    })),
-    ...projects
-      .filter((item) => !opened.has(item.project.id))
-      .map((item) => ({
-        value: `${PROJECT_PREFIX}${item.project.id}`,
-        label: item.project.name,
-        path: item.project.workspacePath,
-      })),
+    ...workspaces.map((workspace): PickerItem =>
+      workspace.projectId === null
+        ? {
+            value: workspace.id,
+            label: workspace.name,
+            section: 'Folders',
+            icon: 'folder-open',
+            detail: workspace.path,
+          }
+        : { value: workspace.id, label: workspace.name, projectId: workspace.projectId },
+    ),
+    ...projectPickerItems(
+      projects.filter((item) => !opened.has(item.project.id)),
+      { valuePrefix: PROJECT_PREFIX },
+    ),
   ];
 }
 
@@ -204,18 +212,16 @@ export function PreflightView({
     <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="preflight-view">
       <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2">
         <h1 className="text-lg font-semibold">Preflight</h1>
-        <Select value={workspaceId ?? undefined} onValueChange={(value) => void choose(value)}>
-          <SelectTrigger size="sm" className="w-64 max-w-full" aria-label="Workspace">
-            <SelectValue placeholder="Choose a project or folder" />
-          </SelectTrigger>
-          <SelectContent>
-            {options.map((option) => (
-              <SelectItem key={option.value} value={option.value} title={option.path}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <ProjectPickerField
+          size="sm"
+          className="w-64 max-w-full"
+          aria-label="Workspace"
+          placeholder="Choose a project or folder"
+          searchPlaceholder="Search projects and folders…"
+          items={options}
+          value={workspaceId}
+          onValueChange={(value) => void choose(value)}
+        />
         <Button size="sm" variant="outline" onClick={() => void addFolder()}>
           <FolderPlus />
           Add folder

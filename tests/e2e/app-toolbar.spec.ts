@@ -18,6 +18,13 @@ async function openSwitcher(page: Page) {
   return menu;
 }
 
+/** Choosing a project selects it and shows its actions (PLAN-085); this closes the window. */
+async function closeSwitcher(page: Page) {
+  const menu = page.getByTestId('toolbar-project-menu');
+  await menu.getByRole('button', { name: 'Close' }).click();
+  await expect(menu).toBeHidden();
+}
+
 async function newMenuItem(page: Page, key: string) {
   await page.getByTestId('toolbar-new').click();
   return page.getByTestId(`toolbar-new-${key}`);
@@ -39,7 +46,8 @@ test('switches projects with search and keyboard, keeping running terminals as t
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('toolbar-new-menu')).toBeHidden();
 
-  // Keyboard only: the search has the focus, arrows move, Enter selects.
+  // Keyboard only: the search has the focus, arrows move, Enter selects and shows the
+  // project's actions; Escape goes back to the projects, then closes.
   let menu = await openSwitcher(page);
   const search = menu.getByTestId('toolbar-project-search');
   await expect(search).toBeFocused();
@@ -47,8 +55,13 @@ test('switches projects with search and keyboard, keeping running terminals as t
   await search.fill('ALP');
   await expect(menu.getByTestId('toolbar-project-option')).toHaveText(['alpha']);
   await page.keyboard.press('Enter');
-  await expect(menu).toBeHidden();
   await expect(projectName(page)).toHaveText('alpha');
+  await expect(menu.getByRole('combobox', { name: 'Search actions for alpha…' })).toBeFocused();
+  await expect(menu.getByTestId('project-action-open-terminal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu.getByTestId('toolbar-project-search')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
   // Selecting opened nothing.
   await navigate(page, 'Terminals');
   await expect(sidebarTerminals(page)).toHaveCount(0);
@@ -70,12 +83,13 @@ test('switches projects with search and keyboard, keeping running terminals as t
   menu = await openSwitcher(page);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
+  // The list opens on the current project; the next one is beta.
   menu = await openSwitcher(page);
   await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(menu).toBeHidden();
   await expect(projectName(page)).toHaveText('beta');
+  await expect(menu.getByTestId('project-action-open-terminal')).toBeVisible();
+  await closeSwitcher(page);
   await expect(sidebarTerminals(page)).toHaveCount(1);
   await expect(sidebarTerminals(page).first()).toContainText('alpha');
 
@@ -91,7 +105,6 @@ test('switches projects with search and keyboard, keeping running terminals as t
   menu = await openSwitcher(page);
   await menu.getByTestId('toolbar-project-search').fill('alpha');
   await page.keyboard.press('Enter');
-  menu = await openSwitcher(page);
   await expect(menu.getByTestId('toolbar-project-show-terminals')).toHaveText('Show terminals (1)');
   await menu.getByTestId('toolbar-project-show-terminals').click();
   await expect(menu).toBeHidden();
@@ -102,9 +115,10 @@ test('switches projects with search and keyboard, keeping running terminals as t
       .getByRole('tab'),
   ).toHaveAttribute('aria-selected', 'true');
 
-  // Project details opens the Projects view on it.
+  // Project details opens the Projects view on it; Enter chooses the current project.
   menu = await openSwitcher(page);
-  await menu.getByTestId('toolbar-project-details').click();
+  await page.keyboard.press('Enter');
+  await menu.getByTestId('project-action-details').click();
   await expect(page.getByTestId('project-details')).toContainText('alpha');
 });
 
@@ -171,6 +185,9 @@ test('runs the selected project quick commands from the toolbar', async ({ atlas
   const switcher = await openSwitcher(page);
   await switcher.getByTestId('toolbar-project-option').click();
   await expect(projectName(page)).toHaveText('web');
+  // The project's actions list its quick commands too.
+  await expect(switcher.getByTestId('project-action-command')).toHaveText(/Say hi/);
+  await closeSwitcher(page);
 
   // Opening the menu runs nothing; choosing the command opens a terminal running it.
   await page.getByTestId('toolbar-quick-commands').click();
@@ -199,6 +216,7 @@ test('restores the selected project after a restart and handles a missing folder
   await menu.getByTestId('toolbar-project-search').fill('gone');
   await page.keyboard.press('Enter');
   await expect(projectName(page)).toHaveText('gone');
+  await closeSwitcher(page);
   await first.app.close();
 
   rmSync(goneDir, { recursive: true, force: true });
@@ -208,14 +226,15 @@ test('restores the selected project after a restart and handles a missing folder
   await expect(
     switcher.getByTestId('toolbar-project-option').filter({ hasText: 'gone' }),
   ).toContainText('Folder missing');
-  await expect(switcher.getByTestId('toolbar-project-new-terminal')).toBeDisabled();
-  await expect(switcher.getByTestId('toolbar-project-new-terminal')).toContainText(
-    'The project folder is missing.',
+  await switcher.getByTestId('toolbar-project-option').filter({ hasText: 'gone' }).click();
+  await expect(switcher.getByTestId('project-action-open-terminal')).toHaveAttribute(
+    'aria-disabled',
+    'true',
   );
   await expect(switcher.getByTestId('toolbar-project-show-terminals')).toContainText(
     'No open terminals.',
   );
-  await page.keyboard.press('Escape');
+  await closeSwitcher(page);
 
   // Removed while selected: the toolbar no longer shows it as current.
   const listed = JSON.parse(atlas.cli('project', 'list', '--json')) as {
@@ -236,6 +255,7 @@ test('keeps the toolbar usable in a narrow window', async ({ atlas }) => {
   const { app, page } = await atlas.launch();
   const menu = await openSwitcher(page);
   await menu.getByTestId('toolbar-project-option').click();
+  await closeSwitcher(page);
 
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]!.setContentSize(380, 700);
@@ -280,4 +300,5 @@ test('opens processes from the left and switches projects in a central window (P
   await expect(window.getByTestId('toolbar-project-option')).toHaveText(['south']);
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('toolbar-project-name')).toHaveText('south');
+  await expect(window.getByTestId('toolbar-project-show-terminals')).toBeVisible();
 });

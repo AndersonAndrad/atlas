@@ -20,7 +20,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -29,6 +28,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import type { ProjectDetails } from '@/types';
+import { ProjectPickerDialog } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 import { ProjectNavigationButtons } from './ProjectNavigationButtons';
 import { TerminalStatusDot } from './TerminalStatusDot';
 import { markTerminalReviewed, useTerminalActivity } from '../state/terminal-activity';
@@ -67,6 +68,9 @@ interface TerminalSidebarProps extends TerminalSidebarActions {
 }
 
 /** Members of a group (or the ungrouped terminals) in display order. */
+/** Picker value of "No project": never a project id. */
+const NO_PROJECT = '';
+
 export function membersOf(sessions: TerminalSession[], groupId: string | null): TerminalSession[] {
   return sessions
     .filter((session) => session.groupId === groupId)
@@ -311,6 +315,7 @@ function TerminalRow({
   const associated = projects.find((item) => item.project.id === session.projectId)?.project.name;
   // Shown next to the name unless it would repeat it.
   const projectName = associated !== session.title ? associated : undefined;
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   return (
     <li
       className={cn(
@@ -395,28 +400,7 @@ function TerminalRow({
             Move down
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Project</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
-              <DropdownMenuLabel>Associate with</DropdownMenuLabel>
-              {projects.map((item) => (
-                <DropdownMenuItem
-                  key={item.project.id}
-                  disabled={item.project.id === session.projectId}
-                  onSelect={() => actions.onAssociate(session, item.project.id)}
-                >
-                  {item.project.name}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                disabled={session.projectId === null}
-                onSelect={() => actions.onAssociate(session, null)}
-              >
-                No project (standalone)
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
+          <DropdownMenuItem onSelect={() => setProjectPickerOpen(true)}>Project…</DropdownMenuItem>
           {session.projectId && (
             <DropdownMenuItem onSelect={() => actions.onProjectInfo(session.projectId!)}>
               <Info />
@@ -429,6 +413,26 @@ function TerminalRow({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <ProjectPickerDialog
+        open={projectPickerOpen}
+        onOpenChange={setProjectPickerOpen}
+        items={[
+          {
+            value: NO_PROJECT,
+            label: 'No project (standalone)',
+            pinned: true,
+            icon: 'none',
+          },
+          ...projectPickerItems(projects),
+        ]}
+        title={`Project of ${session.title}`}
+        currentValue={session.projectId ?? NO_PROJECT}
+        testId="terminal-project-picker"
+        onChoose={(value) => {
+          const projectId = value === NO_PROJECT ? null : value;
+          if (projectId !== session.projectId) actions.onAssociate(session, projectId);
+        }}
+      />
     </li>
   );
 }

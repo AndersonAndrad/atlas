@@ -11,13 +11,6 @@ import { api, errorMessage, unwrap } from '@/api';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import type { useProjects } from '@/hooks/useProjects';
 import { cn } from '@/lib/utils';
 import { scopeFromKey, scopeKey, useNoteList } from '../hooks/useNotes';
@@ -27,6 +20,8 @@ import { AuditsPanel } from '@/audit/components/AuditsPanel';
 import type { HubNavigation } from '@/audit/navigation';
 import { WorkflowSteps } from '@/audit/components/WorkflowSteps';
 import { TasksTab } from '@/context/components/TasksTab';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 
 type HubTab = 'overview' | 'notes' | 'audits' | 'tasks' | 'jira';
 const TABS: { id: HubTab; label: string; available: boolean; hint?: string }[] = [
@@ -175,20 +170,18 @@ export function ProjectHubView({
     <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="hub-view">
       <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-2">
         <h1 className="text-lg font-semibold">Project Hub</h1>
-        <Select value={scopeKey(scope)} onValueChange={setChosenScope}>
-          <SelectTrigger size="sm" className="w-56 max-w-full" aria-label="Project">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((item) => (
-              <SelectItem key={item.project.id} value={`project:${item.project.id}`}>
-                {item.project.name}
-              </SelectItem>
-            ))}
-            <SelectItem value="global">Global notes</SelectItem>
-            <SelectItem value="all">All notes</SelectItem>
-          </SelectContent>
-        </Select>
+        <ProjectPickerField
+          size="sm"
+          className="w-56 max-w-full"
+          aria-label="Project"
+          items={[
+            { value: 'global', label: 'Global notes', pinned: true, icon: 'global' },
+            { value: 'all', label: 'All notes', pinned: true, icon: 'all' },
+            ...projectPickerItems(items, { valuePrefix: 'project:' }),
+          ]}
+          value={scopeKey(scope)}
+          onValueChange={setChosenScope}
+        />
       </header>
 
       <nav

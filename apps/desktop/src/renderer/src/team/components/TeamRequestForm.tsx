@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { instanceOptions, instanceValue, parseInstance, type Instance } from '../format';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
 
 /** The leader a new request starts with: the project's latest one, else an available CLI. */
 function defaultLeader(options: TeamRequestOptions | null): Instance {
@@ -136,27 +137,20 @@ export function TeamRequestForm({
         </div>
         <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="team-request-project">Project</Label>
-          <Select
-            value={projectId}
+          <ProjectPickerField
+            id="team-request-project"
+            className="w-full"
+            data-testid="team-request-project"
+            items={projects.map((project) => ({
+              value: project.id,
+              label: project.name,
+              projectId: project.id,
+            }))}
+            value={projectId || null}
             onValueChange={(value) => void chooseProject(value)}
             // The project of a saved request cannot change.
             disabled={request !== null || saving}
-          >
-            <SelectTrigger
-              id="team-request-project"
-              className="w-full"
-              data-testid="team-request-project"
-            >
-              <SelectValue placeholder="Choose a project" />
-            </SelectTrigger>
-            <SelectContent>
-              {projects.map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
       </div>
       <div className="flex flex-col gap-1.5">

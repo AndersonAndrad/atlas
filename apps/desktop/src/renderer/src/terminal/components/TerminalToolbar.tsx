@@ -14,6 +14,7 @@ import {
   Settings2,
   TriangleAlert,
 } from 'lucide-react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -24,11 +25,10 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { ProjectPickerDialog } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 import type { ProjectDetails } from '@/types';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { FONT_FAMILIES } from '../state/terminal-view';
@@ -107,8 +107,17 @@ export function TerminalToolbar({
   onPreferences,
 }: TerminalToolbarProps) {
   const availableShells = shells?.shells ?? [];
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   return (
     <div className="flex shrink-0 items-center gap-0.5">
+      <ProjectPickerDialog
+        open={projectPickerOpen}
+        onOpenChange={setProjectPickerOpen}
+        items={projectPickerItems(projects, { disableUnavailable: true })}
+        title="Open a terminal in a project"
+        testId="terminal-project-picker"
+        onChoose={(projectId) => onNewTerminal({ projectId })}
+      />
       <div className="flex items-center">
         <Button
           size="sm"
@@ -136,22 +145,12 @@ export function TerminalToolbar({
             <DropdownMenuItem onSelect={() => onNewTerminal({ chooseFolder: true })}>
               Open in folder…
             </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={projects.length === 0}>
-                Open in project
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
-                {projects.map((item) => (
-                  <DropdownMenuItem
-                    key={item.project.id}
-                    disabled={item.availability.status !== 'available'}
-                    onSelect={() => onNewTerminal({ projectId: item.project.id })}
-                  >
-                    {item.project.name}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+            <DropdownMenuItem
+              disabled={projects.length === 0}
+              onSelect={() => setProjectPickerOpen(true)}
+            >
+              Open in project…
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>New terminal with</DropdownMenuLabel>
             {availableShells.map((shell) => (

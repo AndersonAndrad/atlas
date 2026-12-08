@@ -32,7 +32,7 @@ test('creates a session from a project, plans tasks and starts it without fake e
   await page.getByTestId('project-card').click();
   await page.getByTestId('project-details').getByRole('button', { name: 'New session' }).click();
   const form = page.getByTestId('session-form-dialog');
-  await expect(form.getByTestId('session-workspace')).toHaveText('Project: NOVA');
+  await expect(form.getByTestId('session-workspace')).toHaveText('NOVA');
   await form.getByRole('button', { name: 'Create session' }).click();
   await expect(form.getByText('Name is required.')).toBeVisible();
   await form.getByLabel('Name').fill('NOVA auth');

@@ -15,13 +15,6 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { api, errorMessage, unwrap } from '@/api';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ProjectDetails } from '@/types';
 import { targetKey } from '../format';
@@ -34,6 +27,7 @@ import { MemoryTab } from './MemoryTab';
 import { SessionsTab, SummaryDialog } from './SessionsTab';
 import { StartAiDialog } from './StartAiDialog';
 import { TasksTab } from './TasksTab';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
 
 /** A request from a terminal or project to act on its shared context. */
 export interface ContextOpenRequest {
@@ -151,19 +145,19 @@ export function ContextView({
       <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-2">
         <h1 className="text-lg font-semibold">Shared Context</h1>
         {options.length > 0 && (
-          <Select value={selected?.key} onValueChange={setChosen}>
-            <SelectTrigger className="w-64 min-w-0 shrink" aria-label="Project or repository">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {options.map((option) => (
-                <SelectItem key={option.key} value={option.key}>
-                  {option.label}{' '}
-                  <span className="text-muted-foreground text-xs">· {option.kind}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ProjectPickerField
+            className="w-64 min-w-0 shrink"
+            aria-label="Project or repository"
+            items={options.map((option) => ({
+              value: option.key,
+              label: option.label,
+              ...('projectId' in option.target
+                ? { projectId: option.target.projectId }
+                : { section: 'Repositories', icon: 'repository' as const }),
+            }))}
+            value={selected?.key ?? null}
+            onValueChange={setChosen}
+          />
         )}
       </header>
 

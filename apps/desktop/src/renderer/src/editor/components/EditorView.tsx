@@ -17,13 +17,6 @@ import { ApiError, api, errorMessage, unwrap } from '@/api';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import type { useProjects } from '@/hooks/useProjects';
 import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
@@ -57,6 +50,8 @@ import { ConfirmDialog, QuickOpenDialog, UnsavedDialog } from './EditorDialogs';
 import { EditorTabs } from './EditorTabs';
 import { EditorTerminalPanel } from './EditorTerminalPanel';
 import { FileExplorer, type ExplorerActions } from './FileExplorer';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 
 const isMac = navigator.userAgent.includes('Mac');
 
@@ -1012,18 +1007,14 @@ export function EditorView(props: EditorViewProps) {
       data-testid="editor-view"
     >
       <header className="flex h-11 shrink-0 items-center gap-2 border-b px-2">
-        <Select value={projectId ?? ''} onValueChange={changeProject}>
-          <SelectTrigger size="sm" className="w-44 min-w-0 sm:w-56" aria-label="Project">
-            <SelectValue placeholder="Choose a project" />
-          </SelectTrigger>
-          <SelectContent>
-            {(projectItems ?? []).map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <ProjectPickerField
+          size="sm"
+          className="w-44 min-w-0 sm:w-56"
+          aria-label="Project"
+          items={projectPickerItems(details ?? [])}
+          value={projectId}
+          onValueChange={changeProject}
+        />
         <Button
           variant="ghost"
           size="icon-sm"

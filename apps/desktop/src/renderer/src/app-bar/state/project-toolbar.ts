@@ -32,10 +32,3 @@ export function latestProjectTerminal(
   );
   return newestFirst.find((session) => !isFinalTerminalStatus(session.status)) ?? newestFirst[0];
 }
-
-/** Moves a list highlight by `delta`, wrapping around; -1 when the list is empty. */
-export function moveHighlight(index: number, delta: number, length: number): number {
-  if (length === 0) return -1;
-  if (index < 0) return delta < 0 ? length - 1 : 0;
-  return (((index + delta) % length) + length) % length;
-}

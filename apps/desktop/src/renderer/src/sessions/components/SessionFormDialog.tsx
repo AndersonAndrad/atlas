@@ -35,6 +35,8 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import type { ProjectDetails } from '@/types';
 import { parseLines } from '../format';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 
 const FIELDS = ['name', 'objective', 'workspacePath', 'executionProfile', 'constraints'] as const;
 type Field = (typeof FIELDS)[number];
@@ -232,25 +234,20 @@ export function SessionFormDialog({
 
           <div className="flex flex-col gap-2">
             <Label htmlFor={fieldId('workspace')}>Workspace</Label>
-            <Select value={workspace} onValueChange={setWorkspace}>
-              <SelectTrigger
-                id={fieldId('workspace')}
-                className="w-full"
-                aria-describedby={describedBy('workspacePath')}
-                data-testid="session-workspace"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_WORKSPACE}>No workspace yet</SelectItem>
-                <SelectItem value={FOLDER}>Folder…</SelectItem>
-                {projects.map((item) => (
-                  <SelectItem key={item.project.id} value={PROJECT_PREFIX + item.project.id}>
-                    Project: {item.project.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ProjectPickerField
+              id={fieldId('workspace')}
+              className="w-full"
+              aria-describedby={describedBy('workspacePath')}
+              data-testid="session-workspace"
+              title="Workspace"
+              items={[
+                { value: NO_WORKSPACE, label: 'No workspace yet', pinned: true, icon: 'none' },
+                { value: FOLDER, label: 'Folder…', pinned: true, icon: 'folder-open' },
+                ...projectPickerItems(projects, { valuePrefix: PROJECT_PREFIX }),
+              ]}
+              value={workspace}
+              onValueChange={setWorkspace}
+            />
             {workspace === FOLDER && (
               <div className="flex min-w-0 items-center gap-2">
                 <span

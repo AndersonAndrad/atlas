@@ -43,6 +43,8 @@ import { useJobEvents } from '../useJobs';
 import { JobActions, type JobActionHandlers } from './JobActions';
 import { JobDetailsPanel } from './JobDetailsPanel';
 import { NewCommandJobDialog } from './NewCommandJobDialog';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 
 export interface OperationsOpenRequest {
   jobId: string;
@@ -467,19 +469,17 @@ export function OperationsView({
           <Activity className="size-5" aria-hidden="true" />
           Operations
         </h1>
-        <Select value={projectFilter} onValueChange={setProjectFilter}>
-          <SelectTrigger size="sm" className="w-48 max-w-full" aria-label="Project filter">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All projects</SelectItem>
-            {projects.map(({ project }) => (
-              <SelectItem key={project.id} value={project.id}>
-                {project.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <ProjectPickerField
+          size="sm"
+          className="w-48 max-w-full"
+          aria-label="Project filter"
+          items={[
+            { value: 'all', label: 'All projects', pinned: true, icon: 'all' },
+            ...projectPickerItems(projects),
+          ]}
+          value={projectFilter}
+          onValueChange={setProjectFilter}
+        />
         <Select
           value={statusFilter}
           onValueChange={(value) => setStatusFilter(value as StatusFilter)}

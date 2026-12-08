@@ -390,6 +390,7 @@ export function App() {
                 onShowTerminal={showTerminal}
                 onNewTerminal={openTerminal}
                 onProjectDetails={openProjectDetails}
+                onRunQuickCommand={runQuickCommand}
                 onNewProject={() => setNewProjectOpen(true)}
               />
               <NewMenu

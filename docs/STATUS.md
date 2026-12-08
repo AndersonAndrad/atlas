@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-12-02 — PLAN-084 (terminal: show and release a mouse held by a program).
+Last updated: 2026-12-07 — PLAN-085 (one searchable project picker everywhere).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -100,7 +100,32 @@ team; frontend of SDD-028) is implemented in the same version and awaits approva
 (QA of SDD-028, with the fix that lets members of one wave start together) is implemented in
 the same version and awaits approval. Version 0.58.0 (schema v28). PLAN-084 (terminal: a pane
 shows when a program holds the mouse and can release it; "Always select text with the mouse")
-is implemented and awaits approval.
+is implemented and awaits approval. Version 0.59.0 (schema v28). PLAN-085 (every project
+choice uses the searchable picker of the project command palette) is implemented and awaits
+approval.
+
+## PLAN-085 — One project picker everywhere
+
+- Revision 1 approved 2026-12-07 by Anderson Andrade ("pode seguir, recomendados, porém se não
+  tiver ações, pode só selecionar o projeto e fechar"), with the recommended answers: the
+  toolbar switcher shows the chosen project's actions; the scope below. R1–R4 (E2E selectors,
+  accessibility of the new field, "Recently opened" in forms, one more click for terminal
+  submenus) were presented.
+- What changed (renderer only): the command palette's search list became a shared picker
+  (`components/command-palette`, `components/project-picker`). Choosing a project shows the
+  same window everywhere: search, "Recently opened", "Projects", arrows and Enter. Where the
+  project has actions (the project switcher in the upper toolbar and the command palette), the
+  choice opens the actions step ("Search actions for …", back arrow): the switcher selects the
+  project and lists Show terminals, Open terminal, Project details, Analyze, Git and its quick
+  commands. Elsewhere the choice is made and the window closes.
+- Replaced selects and submenus: Terminals "Open in project…", a terminal's "Project…",
+  Operations filter and new job, Pull requests filter, Extensions scope, Project Hub, Editor,
+  API Workbench collection owner, AI Team request, Commit and Commit settings, Session
+  workspace, Shared Context, Preflight. Extra choices ("All projects", "No project", "Global
+  notes", "Folder…") are pinned at the top; repositories and folders get their own sections.
+- Not changed: the Git repository select, the App Builds app select, multi-choice checklists
+  and the Projects drawer. Choosing in a form does not mark a project as recently opened.
+- No dependency, schema, Engine, IPC or contract change; rollback is reverting the renderer.
 
 ## PLAN-084 — Terminal: a mouse held by a program
 

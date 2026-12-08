@@ -24,6 +24,8 @@ import type { ProjectDetails } from '@/types';
 import { formatDate } from '../format';
 import { useExtensionSearch, useInstalledExtensions } from '../useExtensions';
 import { CompatibilityBadge, ExtensionDetails } from './ExtensionDetails';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 
 const ALL = '__all__';
 const GLOBAL = '__global__';
@@ -135,22 +137,17 @@ export function ExtensionsView({
           <Label htmlFor="extensions-project" className="text-xs">
             Project
           </Label>
-          <Select
+          <ProjectPickerField
+            id="extensions-project"
+            className="w-48"
+            size="sm"
+            items={[
+              { value: GLOBAL, label: 'No project (global)', pinned: true, icon: 'global' },
+              ...projectPickerItems(projects),
+            ]}
             value={projectId ?? GLOBAL}
             onValueChange={(value) => setScopeProject(value === GLOBAL ? null : value)}
-          >
-            <SelectTrigger id="extensions-project" className="w-48" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={GLOBAL}>No project (global)</SelectItem>
-              {projects.map(({ project }) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
       </header>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">

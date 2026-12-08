@@ -36,6 +36,8 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import type { ProjectDetails } from '@/types';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 
 /** Runs `action`, showing a field message or a general error in the dialog. */
 function useSubmit() {
@@ -164,18 +166,13 @@ function CollectionForm({
             </Select>
           </div>
           {kind === 'project' && (
-            <Select value={owner ?? undefined} onValueChange={setOwner}>
-              <SelectTrigger className="w-full" aria-label="Project">
-                <SelectValue placeholder="Choose a project" />
-              </SelectTrigger>
-              <SelectContent>
-                {projects.map(({ project }) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ProjectPickerField
+              className="w-full"
+              aria-label="Project"
+              items={projectPickerItems(projects)}
+              value={owner}
+              onValueChange={setOwner}
+            />
           )}
           {kind === 'shared' && (
             <fieldset className="flex max-h-40 flex-col gap-1.5 overflow-auto rounded-md border p-2">

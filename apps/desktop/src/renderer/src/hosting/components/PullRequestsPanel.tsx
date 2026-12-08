@@ -11,13 +11,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import {
   PROVIDER_LABELS,
@@ -28,6 +21,7 @@ import {
 } from '../format';
 import { useLastPullRequests } from '../hooks/useLastPullRequests';
 import { AutoRefreshControl } from './AutoRefreshControl';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
 
 const ALL_PROJECTS = '__all__';
 
@@ -233,26 +227,21 @@ export function PullRequestsPanel({
       {scan !== null && scan.repositories.length > 0 && (
         <>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Select
+            <ProjectPickerField
+              className="h-8 w-full sm:w-56"
+              aria-label="Filter by project"
+              data-testid="pull-requests-project"
+              items={[
+                { value: ALL_PROJECTS, label: 'All projects', pinned: true, icon: 'all' },
+                ...projects.map((project) => ({
+                  value: project.projectId,
+                  label: project.projectName,
+                  projectId: project.projectId,
+                })),
+              ]}
               value={selectedProject ?? ALL_PROJECTS}
               onValueChange={(value) => setProjectId(value === ALL_PROJECTS ? null : value)}
-            >
-              <SelectTrigger
-                className="h-8 w-full sm:w-56"
-                aria-label="Filter by project"
-                data-testid="pull-requests-project"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_PROJECTS}>All projects</SelectItem>
-                {projects.map((project) => (
-                  <SelectItem key={project.projectId} value={project.projectId}>
-                    {project.projectName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
             <Input
               className="h-8"
               type="search"

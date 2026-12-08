@@ -8,14 +8,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { CommitSettingsForm } from './CommitSettingsForm';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
 
 interface CommitSettingsDialogProps {
   repositoryRoot: string;
@@ -67,18 +61,17 @@ export function CommitSettingsDialog({ repositoryRoot, onClose }: CommitSettings
           </p>
         )}
         {context !== null && context.projects.length > 1 && (
-          <Select value={projectId ?? undefined} onValueChange={setProjectId}>
-            <SelectTrigger aria-label="Project" className="w-full sm:w-72">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {context.projects.map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ProjectPickerField
+            aria-label="Project"
+            className="w-full sm:w-72"
+            items={context.projects.map((project) => ({
+              value: project.id,
+              label: project.name,
+              projectId: project.id,
+            }))}
+            value={projectId}
+            onValueChange={setProjectId}
+          />
         )}
         {projectId !== null && (
           <CommitSettingsForm

@@ -61,6 +61,7 @@ import { useGitOperations } from '../hooks/useGit';
 import { clearCommitDraft, commitDraft, saveCommitDraft } from '../state/commit-drafts';
 import { ChangeCode, LineStats } from './ChangesList';
 import { OperationResult } from './OperationsPanel';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
 
 interface CommitDialogProps {
   /** Live working tree; the dialog works on the snapshot taken when it opened. */
@@ -773,18 +774,18 @@ export function CommitDialog({
         {context !== null && context.projects.length > 1 && !committed && (
           <div className="flex flex-col gap-1">
             <Label htmlFor={`${id}-project`}>Commit checks from project</Label>
-            <Select value={projectId ?? undefined} onValueChange={setProjectId}>
-              <SelectTrigger id={`${id}-project`} className="w-full sm:w-72">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {context.projects.map((candidate) => (
-                  <SelectItem key={candidate.id} value={candidate.id}>
-                    {candidate.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ProjectPickerField
+              id={`${id}-project`}
+              className="w-full sm:w-72"
+              title="Commit checks from project"
+              items={context.projects.map((candidate) => ({
+                value: candidate.id,
+                label: candidate.name,
+                projectId: candidate.id,
+              }))}
+              value={projectId}
+              onValueChange={setProjectId}
+            />
           </div>
         )}
 

@@ -2,7 +2,6 @@ import type { TerminalSession } from '@atlas/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   latestProjectTerminal,
-  moveHighlight,
   projectTerminalReason,
   projectTerminals,
 } from '../src/renderer/src/app-bar/state/project-toolbar';
@@ -53,13 +52,5 @@ describe('upper toolbar project rules (SDD-023 Task A05)', () => {
     ];
     expect(latestProjectTerminal(ended, 'p')?.id).toBe('b');
     expect(latestProjectTerminal(running, 'none')).toBeUndefined();
-  });
-
-  it('moves the list highlight with wrap-around', () => {
-    expect(moveHighlight(-1, 1, 3)).toBe(0);
-    expect(moveHighlight(-1, -1, 3)).toBe(2);
-    expect(moveHighlight(2, 1, 3)).toBe(0);
-    expect(moveHighlight(0, -1, 3)).toBe(2);
-    expect(moveHighlight(1, 1, 0)).toBe(-1);
   });
 });

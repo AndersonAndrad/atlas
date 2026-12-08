@@ -33,6 +33,8 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { JOB_PRIORITY_LABELS } from '../format';
+import { ProjectPickerField } from '@/components/project-picker/ProjectPicker';
+import { projectPickerItems } from '@/components/project-picker/picker-items';
 
 type Field = 'projectId' | 'title' | 'command' | 'timeoutMinutes';
 type FieldErrors = Partial<Record<Field, string>>;
@@ -149,23 +151,15 @@ export function NewCommandJobDialog({
           </DialogHeader>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="job-project">Project</Label>
-            <Select value={projectId || undefined} onValueChange={setProjectId}>
-              <SelectTrigger
-                id="job-project"
-                className="w-full"
-                aria-invalid={errors.projectId ? true : undefined}
-                aria-describedby={describedBy('projectId')}
-              >
-                <SelectValue placeholder="Choose a project" />
-              </SelectTrigger>
-              <SelectContent>
-                {projects.map(({ project }) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ProjectPickerField
+              id="job-project"
+              className="w-full"
+              aria-invalid={errors.projectId ? true : undefined}
+              aria-describedby={describedBy('projectId')}
+              items={projectPickerItems(projects)}
+              value={projectId || null}
+              onValueChange={setProjectId}
+            />
             {fieldError('projectId')}
           </div>
           <div className="flex flex-col gap-1.5">
