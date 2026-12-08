@@ -314,6 +314,11 @@ export const TerminalPreferencesSchema = z.strictObject({
   scrollback: ScrollbackSchema.default(5000),
   defaultShellId: DefaultShellSchema.default(null),
   defaultWorkingDirectory: DefaultWorkingDirectorySchema.default(null),
+  /**
+   * Ignore programs' requests to capture the mouse (PLAN-084), so a plain drag always selects
+   * text. Programs then get no clicks or wheel reports from these terminals.
+   */
+  mouseAlwaysSelects: z.boolean().default(false),
 });
 
 export type TerminalPreferences = z.output<typeof TerminalPreferencesSchema>;
@@ -326,6 +331,7 @@ export const UpdateTerminalPreferencesSchema = z
     scrollback: ScrollbackSchema.optional(),
     defaultShellId: DefaultShellSchema.optional(),
     defaultWorkingDirectory: DefaultWorkingDirectorySchema.optional(),
+    mouseAlwaysSelects: z.boolean().optional(),
   })
   .refine((input) => Object.values(input).some((value) => value !== undefined), {
     message: 'At least one preference must be provided.',

@@ -626,6 +626,59 @@ test('selects text while a program captures the mouse', async ({ atlas }) => {
   await page.keyboard.press('Enter');
 });
 
+test('shows when a program holds the mouse and releases it on request (PLAN-084)', async ({
+  atlas,
+}) => {
+  atlas.cli('project', 'add', atlas.workspace('nova'));
+  const { page } = await atlas.launch();
+  await openTerminals(page);
+  await newTerminal(page, 'nova');
+  const pane = panes(page).first();
+  const word = await printWord(page, pane, 'held-word');
+  const indicator = pane.getByTestId('mouse-captured');
+  await expect(indicator).toHaveCount(0);
+
+  await run(page, pane, `printf '\\033[?1000h'; read -r _; printf '\\033[?1000l'`);
+  await expect(indicator).toBeVisible();
+  await word.dblclick({ force: true });
+  await expect(pane.locator('.xterm-selection div')).toHaveCount(0);
+
+  await indicator.click();
+  await expect(indicator).toHaveCount(0);
+  await word.dblclick({ force: true });
+  await expect(pane.locator('.xterm-selection div').first()).toBeVisible();
+  await page.keyboard.press('Enter');
+});
+
+test('"Always select text with the mouse" ignores programs that capture it (PLAN-084)', async ({
+  atlas,
+}) => {
+  atlas.cli('project', 'add', atlas.workspace('nova'));
+  const { page } = await atlas.launch();
+  await openTerminals(page);
+  await newTerminal(page, 'nova');
+  const pane = panes(page).first();
+  await page.getByRole('button', { name: 'Terminal settings' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Always select text with the mouse' }).click();
+  await expect(
+    page.getByRole('menuitemcheckbox', { name: 'Always select text with the mouse' }),
+  ).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+
+  const word = await printWord(page, pane, 'free-word');
+  // Mouse tracking alone, then mixed with bracketed paste: neither takes the mouse.
+  await run(
+    page,
+    pane,
+    `printf '\\033[?1002h'; printf '\\033[?2004;1000h'; read -r _; printf '\\033[?1000l'`,
+  );
+  await expect.poll(() => screenText(pane)).toContain("1000l'");
+  await expect(pane.getByTestId('mouse-captured')).toHaveCount(0);
+  await word.dblclick({ force: true });
+  await expect(pane.locator('.xterm-selection div').first()).toBeVisible();
+  await page.keyboard.press('Enter');
+});
+
 test('uses Linux terminal clipboard shortcuts and the primary selection', async ({ atlas }) => {
   test.skip(process.platform !== 'linux', 'Ctrl+Shift shortcuts and PRIMARY are Linux behavior');
   atlas.cli('project', 'add', atlas.workspace('nova'));

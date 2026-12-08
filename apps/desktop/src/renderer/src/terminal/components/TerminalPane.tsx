@@ -21,6 +21,7 @@ import {
   Eraser,
   GitBranch,
   Info,
+  MousePointerClick,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -166,6 +167,8 @@ export function TerminalPane({
   const [searchMiss, setSearchMiss] = useState(false);
   // Read when the context menu opens: xterm does not report selection to React.
   const [menuHasSelection, setMenuHasSelection] = useState(false);
+  // A program (TUI, AI CLI) receives the mouse instead of selection (PLAN-084).
+  const [mouseCaptured, setMouseCaptured] = useState(false);
   const ended = isFinalTerminalStatus(session.status);
   const running = session.status === 'RUNNING';
   const fetching = operations.some((item) => isActive(item) && item.kind === 'fetch');
@@ -297,6 +300,7 @@ export function TerminalPane({
       onError: setAttachError,
       sizing: initialRef.current.sizing,
       sessionSize: sessionSizeRef.current,
+      onMouseCaptureChange: setMouseCaptured,
     });
     viewRef.current = view;
     void view.start();
@@ -305,6 +309,7 @@ export function TerminalPane({
     return () => {
       captureRef.current?.(view.screenText());
       view.dispose();
+      setMouseCaptured(false);
       if (viewRef.current === view) viewRef.current = null;
     };
   }, [session.id]);
@@ -385,6 +390,23 @@ export function TerminalPane({
         {snapshot && <GitBadges snapshot={snapshot} />}
         {llmUsage && <LlmUsageBadge usage={llmUsage} />}
         <span className="ml-auto flex items-center gap-0.5">
+          {mouseCaptured && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="text-warning"
+              data-testid="mouse-captured"
+              aria-label="Mouse in use: release it from the program"
+              title={`The program in this terminal is using the mouse, so dragging does not select text. Hold ${keys('Option (⌥)', 'Shift')} while dragging to select, or click to release the mouse.`}
+              onClick={() => {
+                viewRef.current?.releaseMouse();
+                viewRef.current?.focus();
+              }}
+            >
+              <MousePointerClick />
+              <span className="hidden lg:inline">Mouse in use</span>
+            </Button>
+          )}
           <ReviewActions
             sessionId={session.id}
             onOpenSession={() => onContextAction({ action: 'view' })}

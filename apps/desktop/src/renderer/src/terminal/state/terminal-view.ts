@@ -10,6 +10,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { unwrap } from '@/api';
 import { followScale } from './follow-size';
 import { clipboardShortcut, droppedPathsInput, splitInput } from './input';
+import { MOUSE_RELEASE_SEQUENCE, mouseModeRequest } from './mouse-capture';
 import { onViewOutput } from './terminal-events';
 
 type OutputEvent = Extract<TerminalEvent, { type: 'output' }>;
@@ -77,6 +78,8 @@ export interface TerminalViewOptions {
   sizing?: TerminalSizing;
   /** The session's size; required to follow it. */
   sessionSize?: TerminalSize;
+  /** Called when a program starts or stops capturing the mouse in this view (PLAN-084). */
+  onMouseCaptureChange?: (captured: boolean) => void;
 }
 
 export type TerminalSizing = 'drive' | 'follow';
@@ -107,12 +110,17 @@ export class TerminalView {
   private sessionSize: TerminalSize | undefined;
   private baseFontSize: number;
   private followFrame: number | undefined;
+  private mouseAlwaysSelects: boolean;
+  private mouseCaptured = false;
+  /** Releases queued behind a mixed mode request; the capture is not reported meanwhile. */
+  private pendingMouseReleases = 0;
 
   constructor(private readonly options: TerminalViewOptions) {
     this.acceptsInput = options.acceptsInput;
     this.sizing = options.sizing ?? 'drive';
     this.sessionSize = options.sessionSize;
     this.baseFontSize = options.preferences.fontSize;
+    this.mouseAlwaysSelects = options.preferences.mouseAlwaysSelects;
     this.terminal = new Terminal({
       allowProposedApi: true,
       cursorBlink: true,
@@ -128,6 +136,7 @@ export class TerminalView {
     });
     this.terminal.loadAddon(this.fit);
     this.terminal.loadAddon(this.search);
+    this.setUpMouseCapture();
   }
 
   /** Opens the view and attaches it to the session, replaying the current screen. */
@@ -164,7 +173,10 @@ export class TerminalView {
       );
       if (this.disposed) return;
       this.lastSeq = attachment.seq;
-      if (attachment.snapshot !== '') this.terminal.write(attachment.snapshot);
+      // The snapshot carries the modes in effect, mouse tracking included.
+      if (attachment.snapshot !== '') {
+        this.terminal.write(attachment.snapshot, () => this.syncMouseCapture());
+      }
       this.attached = true;
       const buffered = this.pending;
       this.pending = [];
@@ -185,7 +197,19 @@ export class TerminalView {
     this.terminal.options.fontSize = preferences.fontSize;
     this.terminal.options.fontFamily = FONT_FAMILIES[preferences.fontFamily].css;
     this.terminal.options.scrollback = preferences.scrollback;
+    const turnedOn = preferences.mouseAlwaysSelects && !this.mouseAlwaysSelects;
+    this.mouseAlwaysSelects = preferences.mouseAlwaysSelects;
+    if (turnedOn) this.releaseMouse();
     this.scheduleResize();
+  }
+
+  /**
+   * Gives the mouse back to selection in this view while a program holds it (PLAN-084). The
+   * program is not told and may capture it again; a reattached view restores its capture.
+   */
+  releaseMouse(): void {
+    if (this.disposed || this.terminal.modes.mouseTrackingMode === 'none') return;
+    this.terminal.write(MOUSE_RELEASE_SEQUENCE, () => this.syncMouseCapture());
   }
 
   focus(): void {
@@ -296,6 +320,7 @@ export class TerminalView {
     this.terminal.write(event.data, () => {
       if (!this.disposed) {
         window.atlas.terminals.acknowledge(this.options.sessionId, this.viewId, length);
+        this.syncMouseCapture();
       }
     });
   }
@@ -375,6 +400,38 @@ export class TerminalView {
     else if (action === 'paste') void this.paste();
     else this.selectAll();
     return false;
+  }
+
+  /**
+   * With "mouse always selects" on, requests to capture the mouse are dropped before xterm
+   * applies them; a request that also sets other modes applies and is undone right after.
+   */
+  private setUpMouseCapture(): void {
+    const handler = this.terminal.parser.registerCsiHandler(
+      { prefix: '?', final: 'h' },
+      (params) => {
+        if (!this.mouseAlwaysSelects) return false;
+        const request = mouseModeRequest(params);
+        if (request === 'mouse-only') return true;
+        if (request === 'mixed') {
+          this.pendingMouseReleases++;
+          this.terminal.write(MOUSE_RELEASE_SEQUENCE, () => {
+            this.pendingMouseReleases--;
+            this.syncMouseCapture();
+          });
+        }
+        return false;
+      },
+    );
+    this.cleanups.push(() => handler.dispose());
+  }
+
+  private syncMouseCapture(): void {
+    if (this.disposed || this.pendingMouseReleases > 0) return;
+    const captured = this.terminal.modes.mouseTrackingMode !== 'none';
+    if (captured === this.mouseCaptured) return;
+    this.mouseCaptured = captured;
+    this.options.onMouseCaptureChange?.(captured);
   }
 
   private scheduleResize(): void {

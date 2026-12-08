@@ -15,6 +15,7 @@ const FALLBACK: TerminalPreferences = {
   scrollback: 5000,
   defaultShellId: null,
   defaultWorkingDirectory: null,
+  mouseAlwaysSelects: false,
 };
 
 /** Terminal preferences persisted by the Engine. */

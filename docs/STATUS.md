@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-11-28 — PLAN-079 (AI teams: QA of parallel waves and the Agents console).
+Last updated: 2026-12-02 — PLAN-084 (terminal: show and release a mouse held by a program).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -98,7 +98,25 @@ awaits approval. Version 0.57.0 (schema v28). PLAN-078 (the Agents console: live
 of every running team member, with attention badges and actions; waves chosen before running a
 team; frontend of SDD-028) is implemented in the same version and awaits approval. PLAN-079
 (QA of SDD-028, with the fix that lets members of one wave start together) is implemented in
-the same version and awaits approval.
+the same version and awaits approval. Version 0.58.0 (schema v28). PLAN-084 (terminal: a pane
+shows when a program holds the mouse and can release it; "Always select text with the mouse")
+is implemented and awaits approval.
+
+## PLAN-084 — Terminal: a mouse held by a program
+
+- Approved 2026-12-02 by Anderson Andrade ("segue com a recomendação para fazer a correção"),
+  options A and B together. Problem: dragging stopped selecting text whenever a program (AI
+  CLIs, vim, htop) turned on mouse tracking, or left it on after it ended.
+- What changed (renderer and contracts): the pane header shows "Mouse in use" while the
+  program holds the mouse, explains Option+drag (Shift+drag elsewhere) and releases the mouse
+  in that view when clicked; the program is not told and may take it again. Terminal settings
+  gain "Always select text with the mouse" (new preference `mouseAlwaysSelects`, default off),
+  which drops mouse tracking requests so programs no longer get clicks or wheel reports; in a
+  full-screen program the wheel then sends arrow keys, as without mouse support.
+- No dependency, schema, Engine or IPC change. Stored preferences without the new field read
+  it as off. Rolling back to 0.57.0 discards stored terminal preferences once (they no longer
+  validate) and falls back to the defaults.
+- Validation: see the completion report of this change.
 
 ## PLAN-079 — AI teams: QA of parallel waves and the Agents console
 

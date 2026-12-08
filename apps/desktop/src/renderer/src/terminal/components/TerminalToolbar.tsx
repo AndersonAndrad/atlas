@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -215,6 +216,15 @@ export function TerminalToolbar({
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Mouse</DropdownMenuLabel>
+          <DropdownMenuCheckboxItem
+            checked={preferences.mouseAlwaysSelects}
+            onCheckedChange={(checked) => onPreferences({ mouseAlwaysSelects: checked })}
+            title="Dragging always selects text, even in programs that use the mouse (they stop receiving clicks and scrolling)."
+          >
+            Always select text with the mouse
+          </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator />
           <DropdownMenuLabel>Default shell</DropdownMenuLabel>
           <DropdownMenuRadioGroup

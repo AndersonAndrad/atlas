@@ -29,6 +29,7 @@ describe('TerminalSettings', () => {
       scrollback: 5000,
       defaultShellId: null,
       defaultWorkingDirectory: null,
+      mouseAlwaysSelects: false,
     });
     await settings.updatePreferences({ fontSize: 16 });
     await settings.updatePreferences({ defaultShellId: 'bash' });
@@ -42,12 +43,31 @@ describe('TerminalSettings', () => {
       { fontSize: 99 },
       { fontFamily: 'comic' },
       { scrollback: 1 },
+      { mouseAlwaysSelects: 'yes' },
       { x: 1 },
     ]) {
       await expect(settings.updatePreferences(input)).rejects.toMatchObject({
         code: 'VALIDATION_FAILED',
       });
     }
+  });
+
+  it('keeps "mouse always selects" with the other preferences (PLAN-084)', async () => {
+    // Stored before the preference existed: it defaults to off and the rest is kept.
+    const settings = new TerminalSettings(
+      store({ [TERMINAL_PREFERENCES_SETTING]: JSON.stringify({ fontSize: 15 }) }),
+    );
+    expect(await settings.getPreferences()).toMatchObject({
+      fontSize: 15,
+      mouseAlwaysSelects: false,
+    });
+    await settings.updatePreferences({ mouseAlwaysSelects: true });
+    expect(await settings.getPreferences()).toMatchObject({
+      fontSize: 15,
+      mouseAlwaysSelects: true,
+    });
+    await settings.updatePreferences({ fontSize: 16 });
+    expect((await settings.getPreferences()).mouseAlwaysSelects).toBe(true);
   });
 
   it('falls back to defaults when stored preferences are corrupt', async () => {
