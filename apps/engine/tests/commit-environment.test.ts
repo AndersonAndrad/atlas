@@ -37,7 +37,10 @@ describe('development variables of ATLAS itself (PLAN-018)', () => {
   describe('when ATLAS is started by a package manager script (`pnpm dev`)', () => {
     const atlas = path.join(path.sep, 'work', 'atlas');
     const desktop = path.join(atlas, 'apps', 'desktop');
-    const userPath = [path.join(path.sep, 'usr', 'local', 'bin'), path.join(path.sep, 'usr', 'bin')];
+    const userPath = [
+      path.join(path.sep, 'usr', 'local', 'bin'),
+      path.join(path.sep, 'usr', 'bin'),
+    ];
     const scriptEnv = {
       PATH: [
         ...userPath,
