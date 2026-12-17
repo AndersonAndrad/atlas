@@ -319,7 +319,9 @@ test('includes unstaged files only when chosen and reports hook failures', async
   // Nothing staged: unstaged files are listed but not selected.
   await expect(dialog.getByTestId('commit-file-count')).toHaveText('0 files');
   await dialog.getByRole('checkbox', { name: 'Include README.md' }).click();
-  await expect(dialog.getByTestId('commit-will-stage')).toContainText('README.md');
+  await expect(dialog.getByTestId('commit-will-stage')).toHaveText(
+    'Will stage 1 file before committing.',
+  );
   // The deterministic suggestion is shown for review and fills an empty message.
   await dialog.getByRole('button', { name: 'Suggest message' }).click();
   await expect(dialog.getByTestId('commit-suggestion')).toContainText('docs: update README.md');
@@ -888,13 +890,17 @@ test('shows commits to push and pull on the buttons and merges with a plain git 
   git('add', 'feature.txt');
   git('commit', '-qm', 'feat: feature');
   git('switch', '-q', 'main');
+  // main moves on too, so the plain `git merge` (ADR-073) cannot fast-forward.
+  writeFileSync(path.join(dir, 'main.txt'), 'main\n');
+  git('add', 'main.txt');
+  git('commit', '-qm', 'feat: main');
   atlas.cli('project', 'add', dir);
   const { page } = await atlas.launch();
   await openGit(page);
 
-  // One local commit to push, nothing to pull (as of the last fetch).
+  // Two local commits to push, nothing to pull (as of the last fetch).
   await openActions(page);
-  await expect(page.getByTestId('git-push-count')).toHaveText('1');
+  await expect(page.getByTestId('git-push-count')).toHaveText('2');
   await expect(page.getByTestId('git-pull-count')).toHaveText('0');
   await page.keyboard.press('Escape');
 
@@ -913,8 +919,11 @@ test('shows commits to push and pull on the buttons and merges with a plain git 
   expect(git('log', '-1', '--format=%P').trim().split(' ')).toHaveLength(2);
   expect(git('log', '-1', '--format=%s').trim()).toBe("Merge branch 'feature'");
   await expect(page.getByTestId('git-merge-banner')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   await openActions(page);
-  await expect(page.getByTestId('git-push-count')).toHaveText('3');
+  // feat: auth, feat: main, feat: feature and the merge commit.
+  await expect(page.getByTestId('git-push-count')).toHaveText('4');
   await page.keyboard.press('Escape');
 });
 
@@ -1177,10 +1186,9 @@ test('approves everything at once, keeps the typed message and amends the last c
   await dialog.getByRole('checkbox', { name: /Amend the last commit/ }).click();
   await expect(dialog.getByLabel('Commit message')).toBeDisabled();
   await dialog.getByRole('button', { name: 'Amend', exact: true }).click();
-  await expect(dialog).toBeHidden({ timeout: 15_000 });
-  await expect
-    .poll(() => git('log', '-1', '--format=%s').trim(), { timeout: 15_000 })
-    .toBe('feat: auth');
+  // The amend runs in the background: wait for it before reading the commit.
+  await backgroundCommit(page);
+  expect(git('log', '-1', '--format=%s').trim()).toBe('feat: auth');
   expect(
     git('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort(),
   ).toEqual(['README.md', 'auth.ts', 'notes.txt']);

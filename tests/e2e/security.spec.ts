@@ -263,18 +263,22 @@ test('renderer has no Node.js access and only the scoped bridge', async ({ atlas
     // AI CLIs are only started or tracked; no command text crosses the bridge.
     // Teams are approved as a whole plan; members run only through task executions.
     aiKeys: [
+      'activeTeamExecutions',
       'approveTeamPlan',
       'attach',
       'cancelTaskExecution',
       'cancelTeamExecution',
       'continueTeamExecution',
       'executeTask',
+      'markTeamStageSeen',
       'reviewTaskExecution',
       'reviewTeamExecution',
+      'setTeamPreferences',
       'start',
       'taskExecutionOptions',
       'taskExecutions',
       'teamExecutions',
+      'teamPreferences',
       'teamProposal',
     ],
     // Only the path of a file the user dropped; no filesystem access.
@@ -423,9 +427,11 @@ test('renderer cannot open terminals in directories it was not given', async ({ 
       ok: false,
       error: expect.objectContaining({ code: 'PROJECT_NOT_FOUND' }),
     }),
+    // With a project, `cwd` names one of its worktrees (PLAN-067); a folder the renderer
+    // did not pick is still refused.
     expect.objectContaining({
       ok: false,
-      error: expect.objectContaining({ code: 'VALIDATION_FAILED' }),
+      error: expect.objectContaining({ code: 'PROJECT_PATH_INVALID' }),
     }),
     expect.objectContaining({
       ok: false,

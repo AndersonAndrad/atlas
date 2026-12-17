@@ -561,6 +561,15 @@ superseded decisions are marked, not deleted.
   Squirrel.Windows or a portable `.exe` (NSIS is electron-builder's default and supports
   uninstall). Consequences: the installer is unsigned (SmartScreen warns) and untested on
   Windows until the checks run there.
+- **Update (PLAN-088)**: Each platform is an independent pipeline (`platform.yml`, called by
+  `ci.yml`): its tests, then its installer. A failure on one platform no longer blocks the
+  installers of the others. Windows now runs the unit and integration tests, reported without
+  blocking its installer until they are validated there; format, lint, typecheck, audit and
+  end-to-end tests still run on Linux and macOS only. The release still needs all three.
+  Alternatives: one workflow file per platform (visible as separate workflows, but duplicated
+  steps and no way for the release to wait for them); `fail-fast: false` alone (installers
+  would still wait for every test job). Consequences: check names change to
+  `<Platform> / Test` and `<Platform> / Build`.
 - **Update (PLAN-037)**: The steps that build the desktop bundles (E2E and installers) run
   with `NODE_OPTIONS=--max-old-space-size=4096`: the renderer build with Monaco needs about
   3 GB of heap, above the default limit on the 7 GB macOS runner. Alternatives: the limit in

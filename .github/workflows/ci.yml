@@ -1,6 +1,7 @@
-# ATLAS CI (PLAN-024): every check on Linux and macOS; installers for Linux, macOS and
-# Windows (PLAN-034) are built only when all of them pass. Download the installers from
-# the run's artifacts, or from the GitHub Release created for a `v*` tag.
+# ATLAS CI (PLAN-024, PLAN-088): one independent pipeline per platform, each running its
+# checks and then building its installer (platform.yml), so a failure on one platform never
+# stops the others. Download the installers from the run's artifacts, or from the GitHub
+# Release created for a `v*` tag once all three platforms passed.
 name: CI
 
 on:
@@ -17,122 +18,44 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
-env:
-  NODE_VERSION: 24.18.0
-
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb zsh
-          # Ubuntu 24.04 blocks the unprivileged user namespaces Electron's sandbox needs.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Format
-        run: pnpm format:check
-      - name: Lint
-        run: pnpm lint
-      - name: Typecheck
-        run: pnpm typecheck
-      - name: Audit production dependencies
-        run: pnpm audit --prod
-      - name: Unit and integration tests
-        run: pnpm test
-      - name: End-to-end tests
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm test:e2e
-        env:
-          # The renderer build (Monaco and its workers) needs about 3 GB of heap; the macOS
-          # runner's default limit is about 2 GB (PLAN-037).
-          NODE_OPTIONS: --max-old-space-size=4096
-      - name: Keep end-to-end traces of failures
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: e2e-results-${{ matrix.os }}
-          path: test-results/
-          retention-days: 7
-          if-no-files-found: ignore
+  linux:
+    name: Linux
+    uses: ./.github/workflows/platform.yml
+    with:
+      name: debian-x64
+      os: ubuntu-24.04
+      installers: apps/desktop/dist/*.deb
 
-  build:
-    name: Build (${{ matrix.name }})
-    needs: test
-    strategy:
-      matrix:
-        include:
-          - name: debian-x64
-            os: ubuntu-24.04
-            files: apps/desktop/dist/*.deb
-          - name: macos-arm64
-            os: macos-15
-            files: |
-              apps/desktop/dist/*.dmg
-              apps/desktop/dist/*.zip
-          # Built only: the checks above do not run on Windows yet (PLAN-034).
-          - name: windows-x64
-            os: windows-2025
-            files: apps/desktop/dist/*.exe
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build installers
-        run: pnpm package
-        env:
-          # Not signed with a developer certificate yet (ad-hoc on macOS).
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          # See the end-to-end tests step (PLAN-037).
-          NODE_OPTIONS: --max-old-space-size=4096
-      - name: Check the Debian package
-        if: runner.os == 'Linux'
-        run: |
-          deb=$(ls apps/desktop/dist/*.deb)
-          dpkg-deb --info "$deb"
-          dpkg-deb --contents "$deb" | grep -q 'opt/A.T.L.A.S/atlas-control'
-      - name: Check the Windows package
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          ls apps/desktop/dist/*.exe
-          find apps/desktop/dist/win-unpacked -path '*app.asar.unpacked*' -name conpty.node | grep -q .
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: atlas-control-${{ matrix.name }}
-          path: ${{ matrix.files }}
-          retention-days: 30
-          if-no-files-found: error
+  macos:
+    name: macOS
+    uses: ./.github/workflows/platform.yml
+    with:
+      name: macos-arm64
+      os: macos-15
+      installers: |
+        apps/desktop/dist/*.dmg
+        apps/desktop/dist/*.zip
+
+  windows:
+    name: Windows
+    uses: ./.github/workflows/platform.yml
+    with:
+      name: windows-x64
+      os: windows-2025
+      # Formatting, lint, types and the audit do not depend on the platform and run on
+      # Linux and macOS. The end-to-end tests were never validated on Windows, and its unit
+      # tests report failures without blocking its installer until they are (PLAN-088).
+      static-checks: false
+      end-to-end: false
+      tests-required: false
+      installers: apps/desktop/dist/*.exe
 
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    # A release carries every installer: it waits for all three platforms.
+    needs: [linux, macos, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -151,4 +74,4 @@ jobs:
           gh release create "$TAG" installers/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "A.T.L.A.S $TAG" \
-            --notes "Installers built after every check passed. macOS builds are not notarized yet: right-click the app and choose Open the first time. Windows builds are not signed yet and have not been tested on Windows: if SmartScreen warns, choose More info, then Run anyway."
+            --notes "Linux and macOS installers built after every check passed; the Windows installer is built without blocking on its tests yet. macOS builds are not notarized yet: right-click the app and choose Open the first time. Windows builds are not signed yet and have not been tested on Windows: if SmartScreen warns, choose More info, then Run anyway."

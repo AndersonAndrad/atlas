@@ -107,6 +107,25 @@ Version 0.59.1. PLAN-086 (the commit dialog counts the files to stage instead of
 is implemented and awaits approval.
 Version 0.59.2. PLAN-087 (the Git repository and App Builds app choices also use the project
 picker) is implemented and awaits approval.
+Version 0.59.3. PLAN-088 (CI runs one independent pipeline per platform, Windows included;
+end-to-end tests brought up to date) is implemented and awaits approval.
+
+## PLAN-088 — One CI pipeline per platform; end-to-end tests up to date
+
+- Revision 1 approved 2026-12-17 by Anderson Andrade ("pode seguir"), with the recommended
+  options: Windows unit tests do not block its installer; a release needs all three platforms.
+- CI: `ci.yml` calls the reusable `platform.yml` once for Linux, macOS and Windows. Each runs
+  its tests and then builds its installer, so a failing platform no longer stops the others
+  (before, any failing test job blocked every installer). Linux and macOS run every check;
+  Windows runs the unit and integration tests (failures reported, not blocking) and builds the
+  NSIS installer. The `v*` release still waits for the three platforms.
+- Check names change from `Test (<os>)` / `Build (<name>)` to `<Platform> / Test` and
+  `<Platform> / Build`; required checks in branch protection must be renamed if any are set.
+- End-to-end tests that had fallen behind the application: schema 28, the AI Team bridge
+  methods, `PROJECT_PATH_INVALID` for a project terminal in an unpicked folder (PLAN-067), the
+  commit dialog's file count (PLAN-086), a diverging `main` so the plain merge (ADR-073)
+  creates a merge commit, and waiting for the background amend before reading it. No
+  application code changed.
 
 ## PLAN-087 — Git repository and App Builds app in the project picker
 

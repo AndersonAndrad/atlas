@@ -34,6 +34,50 @@ describe('development variables of ATLAS itself (PLAN-018)', () => {
     expect(shells.shellEnvironment()).not.toHaveProperty('NODE_ENV_ELECTRON_VITE');
   });
 
+  describe('when ATLAS is started by a package manager script (`pnpm dev`)', () => {
+    const atlas = path.join(path.sep, 'work', 'atlas');
+    const desktop = path.join(atlas, 'apps', 'desktop');
+    const userPath = [path.join(path.sep, 'usr', 'local', 'bin'), path.join(path.sep, 'usr', 'bin')];
+    const scriptEnv = {
+      PATH: [
+        ...userPath,
+        path.join(desktop, 'node_modules', '.bin'),
+        path.join(path.sep, 'cache', 'corepack', 'pnpm', 'dist', 'node-gyp-bin'),
+        path.join(atlas, 'node_modules', '.bin'),
+        path.join(path.sep, 'work', 'node_modules', '.bin'),
+        path.join(path.sep, 'node_modules', '.bin'),
+      ].join(path.delimiter),
+      HOME: '/home/ana',
+      npm_lifecycle_event: 'dev',
+      npm_lifecycle_script: 'electron-vite dev',
+      npm_package_json: path.join(desktop, 'package.json'),
+      npm_package_name: '@atlas/desktop',
+      npm_config_engine_strict: 'true',
+      npm_config_save_exact: 'true',
+      pnpm_config_verify_deps_before_run: 'false',
+      PNPM_SCRIPT_SRC_DIR: desktop,
+      INIT_CWD: atlas,
+      NODE: '/usr/local/bin/node',
+      COREPACK_ROOT: '/cache/corepack',
+      COREPACK_ENABLE_AUTO_PIN: '0',
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
+    };
+
+    it('drops the variables the package manager exports, so ATLAS npm settings do not reach other projects', () => {
+      const expected = { PATH: userPath.join(path.delimiter), HOME: '/home/ana' };
+      expect(withoutDevToolingVariables(scriptEnv)).toEqual(expected);
+      expect(gitEnvironment(scriptEnv)).not.toHaveProperty('npm_config_engine_strict');
+      const shells = new ShellEnvironment({ env: scriptEnv, platform: 'darwin', appVersion: '1' });
+      expect(shells.shellEnvironment()).not.toHaveProperty('npm_config_engine_strict');
+      expect(shells.shellEnvironment().PATH).toBe(userPath.join(path.delimiter));
+    });
+
+    it('keeps npm settings and node_modules/.bin paths when ATLAS is not run by a script', () => {
+      const { npm_lifecycle_event: _event, ...installed } = scriptEnv;
+      expect(withoutDevToolingVariables(installed)).toEqual(installed);
+    });
+  });
+
   it('parses a shell environment after anything its start-up files printed', () => {
     const output =
       'Welcome!\n__ATLAS_ENVIRONMENT__\nPATH=/usr/bin\0MULTI=a\nb\0SHLVL=2\0_=/usr/bin/env\0' +

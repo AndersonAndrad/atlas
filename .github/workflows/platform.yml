@@ -1,0 +1,135 @@
+# One ATLAS pipeline for one operating system (PLAN-088): its checks, then its installers.
+# ci.yml calls it once per platform, so a failure on one platform never stops the others.
+name: Platform pipeline
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Platform label, used in artifact names (e.g. debian-x64).
+        required: true
+        type: string
+      os:
+        description: GitHub-hosted runner image.
+        required: true
+        type: string
+      static-checks:
+        description: Run format, lint, typecheck and the dependency audit.
+        default: true
+        type: boolean
+      end-to-end:
+        description: Run the Electron end-to-end tests.
+        default: true
+        type: boolean
+      tests-required:
+        description: Whether failing unit and integration tests block the installers.
+        default: true
+        type: boolean
+      installers:
+        description: Installer files to keep as the run artifact (glob, one per line).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 24.18.0
+
+jobs:
+  test:
+    name: Test
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb zsh
+          # Ubuntu 24.04 blocks the unprivileged user namespaces Electron's sandbox needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Format
+        if: inputs.static-checks
+        run: pnpm format:check
+      - name: Lint
+        if: inputs.static-checks
+        run: pnpm lint
+      - name: Typecheck
+        if: inputs.static-checks
+        run: pnpm typecheck
+      - name: Audit production dependencies
+        if: inputs.static-checks
+        run: pnpm audit --prod
+      - name: Unit and integration tests
+        # Where they are not required yet (Windows), a failure is reported on the step
+        # without blocking the installers.
+        continue-on-error: ${{ !inputs.tests-required }}
+        run: pnpm test
+      - name: End-to-end tests
+        if: inputs.end-to-end
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm test:e2e
+        env:
+          # The renderer build (Monaco and its workers) needs about 3 GB of heap; the macOS
+          # runner's default limit is about 2 GB (PLAN-037).
+          NODE_OPTIONS: --max-old-space-size=4096
+      - name: Keep end-to-end traces of failures
+        if: failure() && inputs.end-to-end
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-results-${{ inputs.name }}
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  build:
+    name: Build
+    needs: test
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build installers
+        run: pnpm package
+        env:
+          # Not signed with a developer certificate yet (ad-hoc on macOS).
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # See the end-to-end tests step (PLAN-037).
+          NODE_OPTIONS: --max-old-space-size=4096
+      - name: Check the Debian package
+        if: runner.os == 'Linux'
+        run: |
+          deb=$(ls apps/desktop/dist/*.deb)
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb" | grep -q 'opt/A.T.L.A.S/atlas-control'
+      - name: Check the Windows package
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          ls apps/desktop/dist/*.exe
+          find apps/desktop/dist/win-unpacked -path '*app.asar.unpacked*' -name conpty.node | grep -q .
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: atlas-control-${{ inputs.name }}
+          path: ${{ inputs.installers }}
+          retention-days: 30
+          if-no-files-found: error

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { EnvironmentProvider, ShellEnvironmentTarget } from '@atlas/terminal';
 
 /** Variables that configure Electron or Node.js itself and must not leak into user shells. */
@@ -24,18 +25,66 @@ const BLOCKED_NAMES = new Set([
   'ORIGINAL_XDG_CURRENT_DESKTOP',
 ]);
 
+/** Set by npm, pnpm and Corepack for the script they run (e.g. `pnpm dev`), on top of `npm_*`. */
+const SCRIPT_RUNNER_NAMES = new Set([
+  'INIT_CWD',
+  'NODE',
+  'PNPM_SCRIPT_SRC_DIR',
+  'COREPACK_ROOT',
+  'COREPACK_ENABLE_AUTO_PIN',
+  'COREPACK_ENABLE_DOWNLOAD_PROMPT',
+]);
+const SCRIPT_RUNNER_PREFIXES = ['npm_', 'pnpm_'];
+
+const isScriptRunnerVariable = (name: string) =>
+  SCRIPT_RUNNER_NAMES.has(name) || SCRIPT_RUNNER_PREFIXES.some((prefix) => name.startsWith(prefix));
+
 /**
- * Variables ATLAS's own development tooling sets (`pnpm dev` runs electron-vite, which
- * sets NODE_ENV=development and NODE_ENV_ELECTRON_VITE). They describe ATLAS, not the
- * user's projects, and break tools such as `next build` in terminals, commit checks and
- * Git hooks. A NODE_ENV set by the user's shell profile is recreated by the shell.
+ * The `node_modules/.bin` folders a package manager prepends to PATH for a script: one per
+ * folder from the package up to the root, plus its node-gyp shims.
+ */
+function withoutScriptRunnerPath(pathValue: string, packageDir: string | undefined): string {
+  const added = new Set<string>();
+  if (packageDir !== undefined) {
+    for (let dir = path.resolve(packageDir); ; dir = path.dirname(dir)) {
+      added.add(path.join(dir, 'node_modules', '.bin'));
+      if (path.dirname(dir) === dir) break;
+    }
+  }
+  return pathValue
+    .split(path.delimiter)
+    .filter((entry) => !added.has(entry) && !/[\\/]node-gyp-bin$/.test(entry))
+    .join(path.delimiter);
+}
+
+/**
+ * Variables ATLAS's own development tooling sets. They describe ATLAS, not the user's
+ * projects, and break their tools in terminals, commit checks and Git hooks:
+ * - `pnpm dev` runs electron-vite, which sets NODE_ENV=development and NODE_ENV_ELECTRON_VITE
+ *   (breaks `next build`);
+ * - the package manager running that script exports ATLAS's own npm configuration as
+ *   `npm_config_*` (e.g. engine-strict=true from ATLAS's .npmrc, which makes `npm install`
+ *   refuse packages in other projects), `npm_package_*`, `npm_lifecycle_*` and similar, and
+ *   puts ATLAS's `node_modules/.bin` folders on PATH.
+ * A value the user's shell profile sets is recreated by the shell.
  */
 export function withoutDevToolingVariables<T extends Record<string, string | undefined>>(
   env: T,
 ): T {
-  if (env.NODE_ENV_ELECTRON_VITE === undefined) return env;
-  const { NODE_ENV: _nodeEnv, NODE_ENV_ELECTRON_VITE: _tooling, ...rest } = env;
-  return rest as T;
+  let result: Record<string, string | undefined> = env;
+  if (result.NODE_ENV_ELECTRON_VITE !== undefined) {
+    const { NODE_ENV: _nodeEnv, NODE_ENV_ELECTRON_VITE: _tooling, ...rest } = result;
+    result = rest;
+  }
+  if (result.npm_lifecycle_event !== undefined) {
+    const packageJson = result.npm_package_json;
+    const packageDir = packageJson !== undefined ? path.dirname(packageJson) : result.INIT_CWD;
+    result = Object.fromEntries(
+      Object.entries(result).filter(([name]) => !isScriptRunnerVariable(name)),
+    );
+    if (result.PATH !== undefined) result.PATH = withoutScriptRunnerPath(result.PATH, packageDir);
+  }
+  return result as T;
 }
 
 export interface ShellEnvironmentOptions {
