@@ -4,6 +4,7 @@ import {
   terminalIndicator,
   type TerminalActivity,
   type TerminalActivitySummary,
+  type TerminalTurnPhase,
 } from '@atlas/contracts';
 import { TerminalActivityService, type TerminalActivityStore } from '../src/index.js';
 
@@ -58,6 +59,7 @@ describe('terminal tab indicator (SDD-023 A02)', () => {
       contextSessionId: null,
     })),
     reviewed: null,
+    turn: null,
   });
 
   it('applies the documented precedence', () => {
@@ -73,6 +75,29 @@ describe('terminal tab indicator (SDD-023 A02)', () => {
     );
     expect(terminalIndicator('EXITED', summary('FAILED'))).toBe('DISCONNECTED');
     expect(terminalIndicator('TERMINATED', undefined)).toBe('DISCONNECTED');
+  });
+
+  it('splits a running AI by its turn, and shows an answer until it is seen (PLAN-089)', () => {
+    const at = '2026-10-27T12:00:00.000Z';
+    const turn = (phase: TerminalTurnPhase) => ({
+      ...summary('RUNNING'),
+      turn: { ref: 'r0', phase, at },
+    });
+    expect(terminalIndicator('RUNNING', turn('WORKING'))).toBe('AI_RUNNING');
+    expect(terminalIndicator('RUNNING', turn('RESPONDED'))).toBe('AI_RESPONDED');
+    expect(terminalIndicator('RUNNING', turn('RESPONDED'), null)).toBe('AI_RESPONDED');
+    expect(terminalIndicator('RUNNING', turn('RESPONDED'), '2026-10-27T11:00:00.000Z')).toBe(
+      'AI_RESPONDED',
+    );
+    expect(terminalIndicator('RUNNING', turn('RESPONDED'), at)).toBe('AI_IDLE');
+    expect(terminalIndicator('RUNNING', turn('WAITING'), at)).toBe('AI_WAITING');
+    expect(terminalIndicator('RUNNING', turn('IDLE'))).toBe('AI_IDLE');
+    // Results waiting for review and disconnection still come first.
+    const pending = { ...turn('RESPONDED'), activities: summary('RUNNING', 'FAILED').activities };
+    expect(terminalIndicator('RUNNING', pending)).toBe('FAILED');
+    expect(terminalIndicator('EXITED', turn('WAITING'))).toBe('DISCONNECTED');
+    // A turn without a running activity is not shown.
+    expect(terminalIndicator('RUNNING', { ...summary(), turn: turn('WAITING').turn })).toBe('IDLE');
   });
 
   it('is green only after an explicit review, and reports results pending on ended terminals', () => {
@@ -184,5 +209,76 @@ describe('TerminalActivityService', () => {
     await service.aiEnded({ ...ai('two'), exitCode: 0 });
     await service.markReviewed(T1);
     expect([...store.rows.values()].map((row) => row.ref)).toEqual(['two']);
+  });
+
+  describe('turns (PLAN-089)', () => {
+    const turn = (run: string, phase: TerminalTurnPhase, terminalId = T1) => ({
+      terminalId,
+      run,
+      phase,
+    });
+
+    it('follows the turns of a running session, newest phase first', async () => {
+      const { service, changes, ai } = setup();
+      await service.aiStarted(ai('run'));
+      await service.aiTurn(turn('run', 'WORKING'));
+      expect(service.summary(T1).turn).toMatchObject({ ref: 'run', phase: 'WORKING' });
+      // Every tool reports working again: nothing changes, nobody is notified.
+      const notified = changes.length;
+      await service.aiTurn(turn('run', 'WORKING'));
+      expect(changes).toHaveLength(notified);
+
+      await service.aiTurn(turn('run', 'RESPONDED'));
+      const first = service.summary(T1).turn;
+      expect(first?.phase).toBe('RESPONDED');
+      // The idle reminder never hides an answer.
+      await service.aiTurn(turn('run', 'IDLE'));
+      expect(service.summary(T1).turn).toEqual(first);
+      // A new answer is a new one to see.
+      await service.aiTurn(turn('run', 'RESPONDED'));
+      expect(service.summary(T1).turn?.at).not.toBe(first?.at);
+      expect(terminalIndicator('RUNNING', service.summary(T1), first?.at)).toBe('AI_RESPONDED');
+
+      await service.aiTurn(turn('run', 'WAITING'));
+      expect(terminalIndicator('RUNNING', service.summary(T1))).toBe('AI_WAITING');
+      // After an interrupted answer, the idle reminder stops "working".
+      await service.aiTurn(turn('run', 'WORKING'));
+      await service.aiTurn(turn('run', 'IDLE'));
+      expect(terminalIndicator('RUNNING', service.summary(T1))).toBe('AI_IDLE');
+    });
+
+    it('ignores turns of unknown or finished runs and forgets them when the run ends', async () => {
+      const { service, changes, ai } = setup();
+      await service.aiTurn(turn('unknown', 'RESPONDED'));
+      expect(changes).toEqual([]);
+
+      await service.aiStarted(ai('run'));
+      await service.aiTurn(turn('run', 'RESPONDED'));
+      await service.aiEnded({ ...ai('run'), exitCode: 0 });
+      expect(service.summary(T1).turn).toBeNull();
+      // A hook that reports after the end does not revive the session.
+      await service.aiTurn(turn('run', 'WORKING'));
+      expect(service.summary(T1).turn).toBeNull();
+      expect(terminalIndicator('RUNNING', service.summary(T1))).toBe('ATTENTION_REQUIRED');
+
+      await service.aiStarted(ai('next'));
+      await service.aiTurn(turn('next', 'WORKING'));
+      await service.terminalEnded(T1);
+      expect(service.summary(T1).turn).toBeNull();
+    });
+
+    it('shows the turn of the newest running session of the terminal', async () => {
+      const { service, ai } = setup();
+      await service.aiStarted(ai('old'));
+      await service.aiStarted(ai('new'));
+      await service.aiTurn(turn('new', 'WAITING'));
+      await service.aiTurn(turn('old', 'RESPONDED'));
+      expect(service.summary(T1).turn).toMatchObject({ ref: 'new', phase: 'WAITING' });
+      // Other terminals keep their own turns.
+      await service.aiStarted(ai('elsewhere', T2));
+      await service.aiTurn(turn('elsewhere', 'RESPONDED', T2));
+      expect(service.summary(T1).turn?.ref).toBe('new');
+      expect(service.summary(T2).turn?.ref).toBe('elsewhere');
+    });
   });
 });

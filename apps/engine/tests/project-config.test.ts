@@ -18,7 +18,7 @@ import {
 } from '../../../tests/support/fake-terminal.js';
 import { createTempDir } from '../../../tests/support/temp.js';
 import { ProjectConfigStore } from '../src/project-config.js';
-import { parseWrapperEvent } from '../src/llm-session-tracker.js';
+import { parseTurnEvent, parseWrapperEvent } from '../src/llm-session-tracker.js';
 import { createEngine, createEngineDispatcher, type Engine } from '../src/index.js';
 
 const posix = process.platform !== 'win32';
@@ -331,6 +331,173 @@ describe.skipIf(!posix)('LLM wrappers', () => {
     ]) {
       expect(parseWrapperEvent(broken)).toBeNull();
     }
+  });
+
+  describe('Claude Code turns (PLAN-089)', () => {
+    const ids = {
+      ATLAS_TERMINAL_ID: '00000000-0000-4000-8000-0000000000aa',
+      ATLAS_PROJECT_ID: '00000000-0000-4000-8000-0000000000bb',
+    };
+
+    /** A fake Claude Code that prints its run and arguments, one per line. */
+    const fakeClaude = () => {
+      writeFileSync(
+        path.join(realDir, 'claude'),
+        `#!/bin/sh\nprintf 'RUN:%s\\n' "\${ATLAS_RUN-}"\nfor arg in "$@"; do printf '%s\\n' "$arg"; done\n`,
+      );
+      chmodSync(path.join(realDir, 'claude'), 0o755);
+    };
+
+    const settingsOf = (stdout: string) => {
+      const lines = stdout.trimEnd().split('\n');
+      const index = lines.indexOf('--settings');
+      return index === -1
+        ? null
+        : (JSON.parse(lines[index + 1]!) as {
+            statusLine?: unknown;
+            hooks?: Record<string, { matcher?: string; hooks: { command: string }[] }[]>;
+          });
+    };
+
+    it('adds hooks that report each turn of a session in a project terminal', async () => {
+      fakeClaude();
+      const events = path.join(temp.dir, 'events');
+      mkdirSync(events);
+      const env = { ...(await projectEnv()), ...ids, ATLAS_EVENTS_DIR: events };
+      const result = run('claude', ['hello'], env);
+      expect(result.status).toBe(0);
+      const atlasRun = /^RUN:(.+)$/m.exec(result.stdout)?.[1];
+      expect(atlasRun).toMatch(/^\d{8}T\d{6}-\d+$/);
+      const settings = settingsOf(result.stdout);
+      expect(Object.keys(settings?.hooks ?? {}).sort()).toEqual([
+        'Notification',
+        'PostToolUse',
+        'Stop',
+        'UserPromptSubmit',
+      ]);
+      expect(settings?.hooks?.Notification?.map((entry) => entry.matcher)).toEqual([
+        'permission_prompt',
+        'idle_prompt',
+      ]);
+      expect(result.stdout.trimEnd().split('\n').at(-1)).toBe('hello');
+
+      // Claude Code runs a hook command through a shell, with the hook input on stdin.
+      const hook = (event: string, index = 0) => {
+        const command = settings!.hooks![event]![index]!.hooks[0]!.command;
+        const ran = spawnSync('/bin/sh', ['-c', command], {
+          input: '{"hook_event_name":"x"}',
+          encoding: 'utf8',
+          env: { ...env, ATLAS_RUN: atlasRun!, PATH: '/usr/bin:/bin' },
+        });
+        expect(ran.status).toBe(0);
+        expect(ran.stdout).toBe('');
+      };
+      // Only the start and end files of the wrapper, plus one turn file per run.
+      const turn = () =>
+        parseTurnEvent(
+          JSON.parse(readFileSync(path.join(events, `${atlasRun}.turn.json`), 'utf8')),
+        );
+      hook('UserPromptSubmit');
+      expect(turn()).toEqual({
+        event: 'turn',
+        provider: 'claude',
+        run: atlasRun,
+        terminalId: ids.ATLAS_TERMINAL_ID,
+        projectId: ids.ATLAS_PROJECT_ID,
+        phase: 'WORKING',
+      });
+      hook('Stop');
+      expect(turn()?.phase).toBe('RESPONDED');
+      hook('Notification', 0);
+      expect(turn()?.phase).toBe('WAITING');
+      hook('Notification', 1);
+      expect(turn()?.phase).toBe('IDLE');
+      expect(readdirSync(events).filter((name) => name.includes('.turn.'))).toEqual([
+        `${atlasRun}.turn.json`,
+      ]);
+    });
+
+    it('keeps the status line and the hooks in one --settings argument', async () => {
+      fakeClaude();
+      const usage = path.join(temp.dir, 'usage');
+      mkdirSync(path.join(usage, 'claude'), { recursive: true });
+      const events = path.join(temp.dir, 'events');
+      mkdirSync(events);
+      const result = run('claude', [], {
+        ...(await projectEnv()),
+        ...ids,
+        ATLAS_EVENTS_DIR: events,
+        ATLAS_USAGE_DIR: usage,
+      });
+      expect(result.stdout.split('\n').filter((line) => line === '--settings')).toHaveLength(1);
+      const settings = settingsOf(result.stdout);
+      expect(settings?.statusLine).toBeDefined();
+      expect(settings?.hooks?.Stop).toBeDefined();
+    });
+
+    it('adds no hooks outside project terminals or with the user own settings', async () => {
+      fakeClaude();
+      const events = path.join(temp.dir, 'events');
+      mkdirSync(events);
+      const variables = await projectEnv();
+      // No ATLAS terminal.
+      expect(run('claude', ['x'], { ...variables, ATLAS_EVENTS_DIR: events }).stdout).not.toContain(
+        '--settings',
+      );
+      // No project.
+      expect(run('claude', ['x'], { ...ids, ATLAS_EVENTS_DIR: events }).stdout).toBe('RUN:\nx\n');
+      // The session's own settings are kept unchanged.
+      const own = run('claude', ['--settings', 'mine.json'], {
+        ...variables,
+        ...ids,
+        ATLAS_EVENTS_DIR: events,
+      }).stdout;
+      expect(own.split('\n').filter((line) => line === '--settings')).toHaveLength(1);
+      expect(own).toContain('mine.json');
+    });
+
+    it('writes nothing for an unknown phase or without a run', () => {
+      const events = path.join(temp.dir, 'events');
+      mkdirSync(events);
+      const hook = path.join(store.binDir, 'atlas-hook');
+      const base = { ...ids, ATLAS_EVENTS_DIR: events, PATH: '/usr/bin:/bin' };
+      for (const [args, env] of [
+        [['rm'], { ...base, ATLAS_RUN: '20261021T101010-42' }],
+        [['working'], base],
+        [['working'], { ...base, ATLAS_RUN: '../x' }],
+      ] as const) {
+        const ran = spawnSync(hook, [...args], { input: '', encoding: 'utf8', env });
+        expect(ran.status).toBe(0);
+      }
+      expect(readdirSync(events)).toEqual([]);
+    });
+
+    it('rejects malformed turn events', () => {
+      const valid = {
+        event: 'turn',
+        provider: 'claude',
+        run: '20261021T101010-42',
+        terminalId: ids.ATLAS_TERMINAL_ID,
+        projectId: '',
+        phase: 'responded',
+      };
+      expect(parseTurnEvent(valid)).toEqual({ ...valid, phase: 'RESPONDED' });
+      for (const broken of [
+        { ...valid, phase: 'RESPONDED' },
+        { ...valid, phase: 'toString' },
+        { ...valid, provider: 'codex' },
+        { ...valid, terminalId: '' },
+        { ...valid, run: '../../etc' },
+        { ...valid, projectId: 'p1' },
+        { ...valid, extra: 1 },
+        { ...valid, event: 'start' },
+        null,
+      ]) {
+        expect(parseTurnEvent(broken)).toBeNull();
+      }
+      // A wrapper event is not a turn, and a turn is not a wrapper event.
+      expect(parseWrapperEvent(valid)).toBeNull();
+    });
   });
 
   it.skipIf(!existsSync('/bin/zsh') || !existsSync('/bin/bash'))(

@@ -4,6 +4,7 @@ import type {
   TerminalIndicator,
   TerminalSession,
   TerminalStatus,
+  TerminalTurn,
 } from '@atlas/contracts';
 
 export const STATUS_LABELS: Record<TerminalStatus, string> = {
@@ -40,12 +41,28 @@ const ago = (value: string | null) => {
   return minutes < 1 ? ' just now' : ` ${minutes} min ago`;
 };
 
+/** What a running session is doing, from its turn when it reports one (PLAN-089). */
+function runningLine(name: string, turn: TerminalTurn | null): string {
+  switch (turn?.phase) {
+    case 'WORKING':
+      return `${name} is working`;
+    case 'RESPONDED':
+      return `${name} responded${ago(turn.at)}`;
+    case 'WAITING':
+      return `${name} is asking for your permission`;
+    case 'IDLE':
+      return `${name} is waiting for your next prompt`;
+    default:
+      return `${name} is running`;
+  }
+}
+
 /** One line per tracked activity, for tooltips and screen readers (SDD-023 A02). */
-export function activityLine(activity: TerminalActivity): string {
+export function activityLine(activity: TerminalActivity, turn: TerminalTurn | null = null): string {
   const name = PROVIDER_NAMES[activity.provider];
   switch (activity.state) {
     case 'RUNNING':
-      return `${name} is running`;
+      return runningLine(name, turn?.ref === activity.ref ? turn : null);
     case 'ATTENTION_REQUIRED':
       return `${name} finished${ago(activity.finishedAt)}, review pending`;
     case 'FAILED':
@@ -59,7 +76,10 @@ export const INDICATOR_LABELS: Record<TerminalIndicator, string> = {
   DISCONNECTED: 'Disconnected',
   FAILED: 'Failed',
   ATTENTION_REQUIRED: 'Needs attention',
+  AI_WAITING: 'Waiting for you',
+  AI_RESPONDED: 'New response',
   AI_RUNNING: 'AI running',
+  AI_IDLE: 'AI ready',
   REVIEWED: 'Reviewed',
   IDLE: 'Idle',
 };
@@ -69,7 +89,9 @@ export function indicatorDescription(
   indicator: TerminalIndicator,
   summary: TerminalActivitySummary | undefined,
 ): string {
-  const lines = (summary?.activities ?? []).map(activityLine);
+  const lines = (summary?.activities ?? []).map((activity) =>
+    activityLine(activity, summary?.turn ?? null),
+  );
   if (indicator === 'REVIEWED' && summary?.reviewed) {
     lines.push(`${PROVIDER_NAMES[summary.reviewed.provider]} result reviewed`);
   }

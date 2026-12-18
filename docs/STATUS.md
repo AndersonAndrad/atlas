@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-12-07 — PLAN-086 (commit dialog counts the files to stage).
+Last updated: 2026-12-18 — PLAN-089 (terminal tabs show Claude Code answers and permission requests).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -109,6 +109,20 @@ Version 0.59.2. PLAN-087 (the Git repository and App Builds app choices also use
 picker) is implemented and awaits approval.
 Version 0.59.3. PLAN-088 (CI runs one independent pipeline per platform, Windows included;
 end-to-end tests brought up to date) is implemented and awaits approval.
+Version 0.60.0. PLAN-089 (terminal tabs show when Claude Code answered, until the tab is
+opened, and when it asks for a permission) is implemented and awaits approval.
+
+## PLAN-089 — Terminal tabs follow Claude Code turns
+
+- Revision 1 approved 2026-12-18 by Douglas Rocha ("pode fazer tudo"). Supersedes decision
+  Q1 of SDD-023 Task A02 (no Claude Code hooks); see SDD-023 Task A07.
+- In an ATLAS project terminal the `claude` wrapper adds hooks to its `--settings` (merged
+  with the ATLAS status line into one argument). The new `atlas-hook` script writes the
+  run's latest turn phase to the events folder; the Engine keeps it in memory only.
+- Tabs, the sidebar and pane headers show: working (pulsing), a new answer until the tab is
+  the active pane, a permission request, and an open idle session. No schema change.
+- Not covered: Codex, sessions started with their own `--settings`, and profiles with hooks
+  turned off; they keep the A02 behaviour.
 
 ## PLAN-088 — One CI pipeline per platform; end-to-end tests up to date
 

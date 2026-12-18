@@ -111,3 +111,70 @@ test('terminal tabs show AI work, keep results pending until reviewed, and survi
   await page.getByTestId('terminal-pane').first().getByTestId('mark-reviewed').click();
   await expect(restored).toHaveAttribute('data-pending-review', 'false');
 });
+
+/** Writes a turn exactly as the ATLAS Claude Code hook does (PLAN-089). */
+function turnEvent(
+  dataDir: string,
+  event: { run: string; terminalId: string; projectId: string; phase: string },
+) {
+  writeFileSync(
+    path.join(dataDir, 'context', 'events', `${event.run}.turn.json`),
+    JSON.stringify({
+      event: 'turn',
+      provider: 'claude',
+      run: event.run,
+      terminalId: event.terminalId,
+      projectId: event.projectId,
+      phase: event.phase,
+    }),
+  );
+}
+
+test('terminal tabs show a new Claude Code answer until the tab is opened (PLAN-089)', async ({
+  atlas,
+}) => {
+  const { project } = JSON.parse(atlas.cli('project', 'add', atlas.workspace('api'), '--json')) as {
+    project: { id: string };
+  };
+  const { page } = await atlas.launch();
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('button', { name: 'Terminals' })
+    .click();
+  await openProjectTerminal(page, 'api');
+  await openProjectTerminal(page, 'api');
+  await expect(tabs(page)).toHaveCount(2);
+  const claudeTab = tabs(page).first();
+  const terminalId = (await claudeTab.getAttribute('data-session-id'))!;
+  const status = claudeTab.getByTestId('terminal-status');
+  // The second terminal is the one shown.
+  await expect(tabs(page).nth(1).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+
+  const run = '20261218T120001-1001';
+  const ids = { run, terminalId, projectId: project.id };
+  wrapperEvent(atlas.dataDir, { ...ids, kind: 'start' });
+  turnEvent(atlas.dataDir, { ...ids, phase: 'working' });
+  await expect(status).toHaveAttribute('data-indicator', 'AI_RUNNING', { timeout: 10_000 });
+  await expect(status).toContainText('Claude is working');
+
+  turnEvent(atlas.dataDir, { ...ids, phase: 'responded' });
+  await expect(status).toHaveAttribute('data-indicator', 'AI_RESPONDED', { timeout: 10_000 });
+  await expect(status).toContainText('New response');
+
+  // Opening the tab shows the answer: the badge goes, the session stays open.
+  await claudeTab.getByRole('tab').click();
+  await expect(status).toHaveAttribute('data-indicator', 'AI_IDLE');
+
+  // A permission request is shown even on the tab the user looks at.
+  turnEvent(atlas.dataDir, { ...ids, phase: 'waiting' });
+  await expect(status).toHaveAttribute('data-indicator', 'AI_WAITING', { timeout: 10_000 });
+  await expect(status).toContainText('asking for your permission');
+
+  // An answer in the tab the user looks at is seen at once.
+  turnEvent(atlas.dataDir, { ...ids, phase: 'responded' });
+  await expect(status).toHaveAttribute('data-turn', 'RESPONDED', { timeout: 10_000 });
+  await expect(status).toHaveAttribute('data-indicator', 'AI_IDLE');
+
+  wrapperEvent(atlas.dataDir, { ...ids, kind: 'end' });
+  await expect(status).toHaveAttribute('data-indicator', 'ATTENTION_REQUIRED', { timeout: 10_000 });
+});

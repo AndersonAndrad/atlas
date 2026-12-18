@@ -45,6 +45,51 @@ export function parseWrapperEvent(value: unknown): WrapperEvent | null {
   return { ...(event as unknown as WrapperEvent), head: legacy ? '' : (event.head as string) };
 }
 
+/** Turn phases the ATLAS Claude Code hook reports, as it names them (PLAN-089). */
+const TURN_PHASES = {
+  working: 'WORKING',
+  responded: 'RESPONDED',
+  waiting: 'WAITING',
+  idle: 'IDLE',
+} as const;
+
+/** What the ATLAS hook writes when a Claude Code session changes its turn (PLAN-089). */
+export interface TurnEvent {
+  event: 'turn';
+  provider: 'claude';
+  run: string;
+  /** Hooks report only in ATLAS terminals, so it is never empty. */
+  terminalId: string;
+  projectId: string;
+  phase: (typeof TURN_PHASES)[keyof typeof TURN_PHASES];
+}
+
+/** The turn file is written by a shell script; every field is checked strictly. */
+export function parseTurnEvent(value: unknown): TurnEvent | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const event = value as Record<string, unknown>;
+  if (Object.keys(event).sort().join(',') !== 'event,phase,projectId,provider,run,terminalId') {
+    return null;
+  }
+  if (event.event !== 'turn' || event.provider !== 'claude') return null;
+  if (typeof event.run !== 'string' || !RUN.test(event.run)) return null;
+  if (typeof event.terminalId !== 'string' || !UUID.test(event.terminalId)) return null;
+  if (
+    event.projectId !== '' &&
+    !(typeof event.projectId === 'string' && UUID.test(event.projectId))
+  )
+    return null;
+  if (typeof event.phase !== 'string' || !Object.hasOwn(TURN_PHASES, event.phase)) return null;
+  return {
+    event: 'turn',
+    provider: 'claude',
+    run: event.run,
+    terminalId: event.terminalId,
+    projectId: event.projectId as string,
+    phase: TURN_PHASES[event.phase as keyof typeof TURN_PHASES],
+  };
+}
+
 /** Checkpoints are read this often (they are small files written by the LLM). */
 const CHECKPOINT_POLL_MS = 3000;
 /** Event files are also scanned this often, in case a watch notification is missed. */
@@ -67,6 +112,8 @@ export interface LlmSessionTrackerOptions {
    * handled (e.g. terminal tab status, SDD-023 Task A02).
    */
   onEvent?: (event: WrapperEvent) => Promise<void>;
+  /** Every valid turn event (PLAN-089); turns never change shared context. */
+  onTurn?: (event: TurnEvent) => Promise<void>;
   logger?: Logger;
 }
 
@@ -167,7 +214,13 @@ export class LlmSessionTracker {
         continue;
       }
       try {
-        const parsed = parseWrapperEvent(JSON.parse(await readFile(taken, 'utf8')));
+        const content: unknown = JSON.parse(await readFile(taken, 'utf8'));
+        const turn = parseTurnEvent(content);
+        if (turn !== null) {
+          await this.options.onTurn?.(turn);
+          continue;
+        }
+        const parsed = parseWrapperEvent(content);
         if (parsed !== null) {
           try {
             await this.handle(parsed);

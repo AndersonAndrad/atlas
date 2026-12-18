@@ -2,6 +2,8 @@ import type {
   TerminalActivity,
   TerminalActivityState,
   TerminalActivitySummary,
+  TerminalTurn,
+  TerminalTurnPhase,
 } from '@atlas/contracts';
 import { describeError, noopLogger, type Logger } from '@atlas/shared';
 
@@ -29,6 +31,14 @@ export interface AiLifecycleEvent {
   contextSessionId?: string | null;
 }
 
+/** A turn phase reported by an AI session's hooks (PLAN-089). */
+export interface AiTurnEvent {
+  terminalId: string;
+  /** The wrapper's run id; identifies the activity. */
+  run: string;
+  phase: TerminalTurnPhase;
+}
+
 const key = (terminalId: string, ref: string) => `${terminalId}\0${ref}`;
 const finished = (state: TerminalActivityState) => state !== 'RUNNING';
 
@@ -40,6 +50,8 @@ const finished = (state: TerminalActivityState) => state !== 'RUNNING';
  */
 export class TerminalActivityService {
   private readonly activities = new Map<string, TerminalActivity>();
+  /** Turn phases of running activities (PLAN-089); never stored, like the processes. */
+  private readonly turns = new Map<string, TerminalTurn>();
   private readonly logger: Logger;
   private loaded: Promise<void> | null = null;
 
@@ -77,11 +89,34 @@ export class TerminalActivityService {
       .sort((a, b) => order(a).localeCompare(order(b)));
     const pending = all.filter((item) => item.acknowledgedAt === null);
     const latest = all.at(-1) ?? null;
+    const turn =
+      all
+        .filter((item) => item.state === 'RUNNING')
+        .map((item) => this.turns.get(key(terminalId, item.ref)))
+        .findLast((item) => item !== undefined) ?? null;
     return {
       terminalId,
       activities: pending,
       reviewed: latest !== null && latest.acknowledgedAt !== null ? latest : null,
+      turn,
     };
+  }
+
+  /**
+   * A running activity reported where its conversation is (PLAN-089). Turns of unknown or
+   * finished activities are ignored, so a late hook never revives an ended session. A
+   * repeated phase changes nothing, except a new answer (RESPONDED), which the user has not
+   * seen yet. IDLE never hides an answer that is still unseen.
+   */
+  async aiTurn(event: AiTurnEvent): Promise<void> {
+    await this.load();
+    const id = key(event.terminalId, event.run);
+    if (this.activities.get(id)?.state !== 'RUNNING') return;
+    const current = this.turns.get(id)?.phase;
+    if (current === event.phase && event.phase !== 'RESPONDED') return;
+    if (event.phase === 'IDLE' && current === 'RESPONDED') return;
+    this.turns.set(id, { ref: event.run, phase: event.phase, at: this.timestamp() });
+    this.options.onChange(this.summary(event.terminalId));
   }
 
   async aiStarted(event: AiLifecycleEvent): Promise<void> {
@@ -139,7 +174,10 @@ export class TerminalActivityService {
   /** The terminal's record was removed; its activities went with it (cascade). */
   terminalRemoved(terminalId: string): void {
     for (const [id, activity] of this.activities) {
-      if (activity.terminalId === terminalId) this.activities.delete(id);
+      if (activity.terminalId === terminalId) {
+        this.activities.delete(id);
+        this.turns.delete(id);
+      }
     }
   }
 
@@ -177,7 +215,9 @@ export class TerminalActivityService {
 
   private async apply(activity: TerminalActivity, notify = true): Promise<void> {
     if (!(await this.save(activity))) return;
-    this.activities.set(key(activity.terminalId, activity.ref), activity);
+    const id = key(activity.terminalId, activity.ref);
+    this.activities.set(id, activity);
+    if (finished(activity.state)) this.turns.delete(id);
     if (notify) this.options.onChange(this.summary(activity.terminalId));
   }
 

@@ -56,6 +56,15 @@ describe('terminal activity in the Engine', () => {
     engine.llmSessions.schedule();
     await engine.llmSessions.idle();
   };
+  /** Writes a turn as the ATLAS Claude Code hook does (PLAN-089). */
+  const hook = async (phase: string, run: string, terminalId: string) => {
+    writeFileSync(
+      path.join(dataDir, 'context', 'events', `${run}.turn.json`),
+      JSON.stringify({ event: 'turn', provider: 'claude', run, terminalId, projectId, phase }),
+    );
+    engine.llmSessions.schedule();
+    await engine.llmSessions.idle();
+  };
   const newRun = () => `20261027T1200${String((runs += 1)).padStart(2, '0')}-${2000 + runs}`;
   const indicator = async (terminalId: string) => {
     const session = engine.terminals!.getById(terminalId);
@@ -137,5 +146,27 @@ describe('terminal activity in the Engine', () => {
     await expect(
       engine.markTerminalReviewed('00000000-0000-4000-8000-0000000000ff'),
     ).rejects.toMatchObject({ code: 'TERMINAL_NOT_FOUND' });
+  });
+
+  it('shows where a Claude Code session is in its conversation (PLAN-089)', async () => {
+    const terminal = await engine.terminals!.create({ projectId });
+    const run = newRun();
+    await wrapper('start', run, terminal.id);
+    await hook('working', run, terminal.id);
+    expect(await indicator(terminal.id)).toBe('AI_RUNNING');
+    await hook('responded', run, terminal.id);
+    expect(await indicator(terminal.id)).toBe('AI_RESPONDED');
+    expect(events.at(-1)).toMatchObject({
+      type: 'terminal-activity',
+      summary: { terminalId: terminal.id, turn: { ref: run, phase: 'RESPONDED' } },
+    });
+    await hook('waiting', run, terminal.id);
+    expect(await indicator(terminal.id)).toBe('AI_WAITING');
+    // A malformed turn is ignored; the session's state and context are left alone.
+    await hook('deleted', run, terminal.id);
+    expect(await indicator(terminal.id)).toBe('AI_WAITING');
+    await wrapper('end', run, terminal.id);
+    expect(await indicator(terminal.id)).toBe('ATTENTION_REQUIRED');
+    expect((await engine.terminalActivities())[0]?.turn).toBeNull();
   });
 });
