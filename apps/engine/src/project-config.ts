@@ -79,6 +79,30 @@ export const STATUS_LINE_SCRIPT = 'atlas-statusline';
 /** Claude profile directories (one per line) whose sessions keep their own status line. */
 export const STATUS_LINE_OFF_FILE = 'claude-status-line-off';
 
+/** The ATLAS Claude Code hook command (PLAN-089), next to the wrappers. */
+export const TURN_HOOK_SCRIPT = 'atlas-hook';
+
+/**
+ * Reports where a Claude Code session is in its conversation (PLAN-089): run by the hooks
+ * the wrapper adds, it writes the latest turn phase of the run for ATLAS, atomically, and
+ * prints nothing. It always exits 0 and never reads the hook input, so it cannot block or
+ * change Claude Code. One file per run: a newer phase replaces the previous one.
+ */
+export const TURN_HOOK_SCRIPT_CONTENT = `#!/bin/sh
+# ATLAS turn hook (PLAN-089): tells the ATLAS terminal tab where Claude Code is.
+cat >/dev/null 2>&1
+case "\${1-}" in working|responded|waiting|idle) ;; *) exit 0 ;; esac
+[ -n "\${ATLAS_EVENTS_DIR-}" ] && [ -d "$ATLAS_EVENTS_DIR" ] || exit 0
+case "\${ATLAS_RUN-}" in ''|*[!0-9T-]*) exit 0 ;; esac
+umask 077
+atlas_tmp="$ATLAS_EVENTS_DIR/.$ATLAS_RUN.turn.$$.tmp"
+printf '{"event":"turn","provider":"claude","run":"%s","terminalId":"%s","projectId":"%s","phase":"%s"}\\n' \\
+  "$ATLAS_RUN" "\${ATLAS_TERMINAL_ID-}" "\${ATLAS_PROJECT_ID-}" "$1" >"$atlas_tmp" 2>/dev/null &&
+  mv -f "$atlas_tmp" "$ATLAS_EVENTS_DIR/$ATLAS_RUN.turn.json" 2>/dev/null
+rm -f "$atlas_tmp"
+exit 0
+`;
+
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 /**
@@ -105,16 +129,10 @@ exit 0
  * `--settings`. The run folder tells ATLAS which profile it is and, in an ATLAS terminal,
  * which terminal; its name ends with the wrapper's process id (the run is open while it lives).
  */
-function claudeUsageBlock(binDir: string): string {
-  const settings = JSON.stringify({
-    statusLine: {
-      type: 'command',
-      command: shellQuote(path.join(binDir, STATUS_LINE_SCRIPT)),
-      padding: 0,
-    },
-  });
+function claudeUsageBlock(): string {
   // A session started with its own --settings keeps them unchanged.
   return `atlas_own_settings=
+atlas_status_line=
 for atlas_arg in "$@"; do
   case $atlas_arg in --settings|--settings=*) atlas_own_settings=1 ;; esac
 done
@@ -133,10 +151,57 @@ if [ -z "$atlas_own_settings" ] && [ -n "\${ATLAS_USAGE_DIR-}" ] && [ -d "$ATLAS
         true; } &&
       printf '%s\\n' "$atlas_config_dir" >"$ATLAS_USAGE_RUN_DIR/config-dir"; then
       export ATLAS_USAGE_RUN_DIR
-      set -- --settings ${shellQuote(settings)} "$@"
+      atlas_status_line=s
     fi
   fi
 fi
+`;
+}
+
+/** The ATLAS status line, as Claude Code settings (PLAN-027). */
+const statusLineSettings = (binDir: string) => ({
+  statusLine: {
+    type: 'command',
+    command: shellQuote(path.join(binDir, STATUS_LINE_SCRIPT)),
+    padding: 0,
+  },
+});
+
+/**
+ * PLAN-089: hooks that report the session's turns to the terminal tab. A prompt or a tool
+ * that ran means working; the end of an answer, responded; a permission request, waiting;
+ * Claude Code's idle reminder, idle (e.g. after the user interrupted the answer). Hooks of
+ * the user's own settings still run: Claude Code runs the hooks of every settings source.
+ */
+const turnHookSettings = (binDir: string) => {
+  const command = (phase: string) => [
+    { type: 'command', command: `${shellQuote(path.join(binDir, TURN_HOOK_SCRIPT))} ${phase}` },
+  ];
+  return {
+    hooks: {
+      UserPromptSubmit: [{ hooks: command('working') }],
+      PostToolUse: [{ hooks: command('working') }],
+      Stop: [{ hooks: command('responded') }],
+      Notification: [
+        { matcher: 'permission_prompt', hooks: command('waiting') },
+        { matcher: 'idle_prompt', hooks: command('idle') },
+      ],
+    },
+  };
+};
+
+/**
+ * Passes the ATLAS settings to Claude Code as one --settings argument: the status line when
+ * the usage block chose it ("s"), the turn hooks in an ATLAS project terminal ("h"), or both.
+ */
+function claudeSettingsBlock(binDir: string): string {
+  const quoted = (value: object) => shellQuote(JSON.stringify(value));
+  const both = { ...statusLineSettings(binDir), ...turnHookSettings(binDir) };
+  return `case "$atlas_status_line$atlas_hooks" in
+  sh) set -- --settings ${quoted(both)} "$@" ;;
+  s) set -- --settings ${quoted(statusLineSettings(binDir))} "$@" ;;
+  h) set -- --settings ${quoted(turnHookSettings(binDir))} "$@" ;;
+esac
 `;
 }
 
@@ -148,7 +213,17 @@ function wrapperScript(cli: (typeof WRAPPED_CLIS)[number], binDir: string): stri
       : // Not valid TOML, so Codex uses the raw text as the value (documented behavior).
         `-c "developer_instructions=${INSTRUCTION}" --add-dir "$ATLAS_PROJECT_DIR"`;
   const subcommands = cli === 'claude' ? CLAUDE_SUBCOMMANDS : CODEX_SUBCOMMANDS;
-  const passthrough = `case "\${1-}" in\n  ${subcommands.join('|')}|--version|-v|--help|-h) exec "$real" "$@" ;;\nesac\n${cli === 'claude' ? claudeUsageBlock(binDir) : ''}`;
+  const passthrough = `case "\${1-}" in\n  ${subcommands.join('|')}|--version|-v|--help|-h) exec "$real" "$@" ;;\nesac\n${cli === 'claude' ? claudeUsageBlock() : ''}`;
+  // PLAN-089: the hooks report only in ATLAS terminals of a project, where the run is known.
+  const claudeHooks =
+    cli === 'claude'
+      ? `atlas_hooks=
+if [ -z "$atlas_own_settings" ] && [ -n "\${ATLAS_TERMINAL_ID-}" ] && [ -n "\${ATLAS_EVENTS_DIR-}" ] &&
+  [ -d "$ATLAS_EVENTS_DIR" ] && [ -n "\${ATLAS_PROJECT_CONFIG-}" ] && [ -r "$ATLAS_PROJECT_CONFIG" ]; then
+  atlas_hooks=h
+fi
+${claudeSettingsBlock(binDir)}`
+      : '';
   return `#!/bin/sh
 # ATLAS wrapper for ${cli} (PLAN-014, PLAN-021). In a project's ATLAS terminal it asks the
 # LLM to read the ATLAS project configuration first and to keep a checkpoint, and tells
@@ -172,8 +247,11 @@ if [ -z "$real" ]; then
   echo "${cli}: command not found" >&2
   exit 127
 fi
-${passthrough}if [ -n "\${ATLAS_PROJECT_CONFIG-}" ] && [ -r "$ATLAS_PROJECT_CONFIG" ]; then
+${passthrough}${claudeHooks}if [ -n "\${ATLAS_PROJECT_CONFIG-}" ] && [ -r "$ATLAS_PROJECT_CONFIG" ]; then
   atlas_run="$(date +%Y%m%dT%H%M%S)-$$"
+  # The run the hooks report turns for (PLAN-089).
+  ATLAS_RUN=$atlas_run
+  export ATLAS_RUN
   mkdir -p "$ATLAS_PROJECT_DIR/checkpoints" 2>/dev/null
   ATLAS_CHECKPOINT_FILE="$ATLAS_PROJECT_DIR/checkpoints/$atlas_run.md"
   export ATLAS_CHECKPOINT_FILE
@@ -475,10 +553,15 @@ export class ProjectConfigStore {
       await chmod(`${file}.tmp`, 0o755);
       await rename(`${file}.tmp`, file);
     }
-    const statusLine = path.join(this.binDir, STATUS_LINE_SCRIPT);
-    await writeFile(`${statusLine}.tmp`, STATUS_LINE_SCRIPT_CONTENT, { mode: 0o755 });
-    await chmod(`${statusLine}.tmp`, 0o755);
-    await rename(`${statusLine}.tmp`, statusLine);
+    for (const [name, content] of [
+      [STATUS_LINE_SCRIPT, STATUS_LINE_SCRIPT_CONTENT],
+      [TURN_HOOK_SCRIPT, TURN_HOOK_SCRIPT_CONTENT],
+    ] as const) {
+      const script = path.join(this.binDir, name);
+      await writeFile(`${script}.tmp`, content, { mode: 0o755 });
+      await chmod(`${script}.tmp`, 0o755);
+      await rename(`${script}.tmp`, script);
+    }
     await mkdir(path.join(this.usageDir, 'claude'), { recursive: true, mode: 0o700 });
     await mkdir(this.zshDir, { recursive: true, mode: 0o700 });
     for (const [name, content] of Object.entries(ZSH_FILES)) {

@@ -1570,6 +1570,13 @@ export function createEngine(options: EngineOptions = {}): Engine {
         await taskExecutionTracker.aiEnded({ ...lifecycle, exitCode: event.exitCode });
       }
     },
+    // PLAN-089: where a Claude Code session is in its conversation, for the terminal tab.
+    onTurn: (event) =>
+      terminalActivity.aiTurn({
+        terminalId: event.terminalId,
+        run: event.run,
+        phase: event.phase,
+      }),
     logger,
   });
   /**

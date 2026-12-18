@@ -30,6 +30,7 @@ import { TerminalLayoutView } from './TerminalLayoutView';
 import type { TerminalContextAction, TerminalPaneHandle } from './TerminalPane';
 import { TerminalTabs } from './TerminalTabs';
 import { TerminalToolbar, type NewTerminalOptions } from './TerminalToolbar';
+import { setFocusedTerminal } from '../state/terminal-activity';
 
 export interface TerminalWorkspaceInfo {
   /** Group id or `ungrouped`. */
@@ -106,6 +107,12 @@ export function TerminalWorkspace({
   const panes = useMemo(() => listPanes(layout?.root ?? null), [layout]);
   const visibleSessionIds = useMemo(() => new Set(panes.map((pane) => pane.sessionId)), [panes]);
   const current = layout ? activePane(layout) : undefined;
+  const focusedSessionId = current?.sessionId ?? null;
+  // PLAN-089: an answer in the terminal the user looks at is seen; leaving the view unsets it.
+  useEffect(() => {
+    setFocusedTerminal(focusedSessionId);
+    return () => setFocusedTerminal(null);
+  }, [focusedSessionId]);
 
   const registerHandle = useCallback((paneId: string, handle: TerminalPaneHandle | null) => {
     if (handle === null) handles.current.delete(paneId);

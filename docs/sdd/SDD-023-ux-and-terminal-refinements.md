@@ -2,8 +2,90 @@
 
 Status: Task A02 implemented (PLAN-050 revision 1). Task A03 implemented (PLAN-052
 revision 1). Task A04 (terminal Actions menu) implemented (PLAN-057 revision 1). Task A05 (project
-navigation and toolbar) implemented (PLAN-058 revision 1). Task A01 (split terminals keep their context) was PLAN-045. Other tasks need
+navigation and toolbar) implemented (PLAN-058 revision 1). Task A07 (Claude Code turns in
+terminal tabs) implemented (PLAN-089 revision 1). Task A01 (split terminals keep their context) was PLAN-045. Other tasks need
 their own plans.
+
+## Task A07 — Claude Code turns in terminal tabs (PLAN-089)
+
+Approved 2026-12-18 by Douglas Rocha, PLAN-089 revision 1. Version 0.60.0. No schema
+change.
+
+An interactive Claude Code session stays open for many prompts, so A02 showed it as running
+from start to exit. A07 follows each turn, so a tab tells when Claude Code answered or needs
+the user. It supersedes A02 decision **Q1** (no Claude Code hooks).
+
+### Event source
+
+- In an ATLAS project terminal (`ATLAS_TERMINAL_ID`, `ATLAS_EVENTS_DIR` and a readable
+  `ATLAS_PROJECT_CONFIG`), the `claude` wrapper adds hooks through `--settings` and exports
+  `ATLAS_RUN`, the run id of its `start`/`end` events:
+
+  | Hook                                 | Phase       |
+  | ------------------------------------ | ----------- |
+  | `UserPromptSubmit`, `PostToolUse`    | `WORKING`   |
+  | `Stop`                               | `RESPONDED` |
+  | `Notification` (`permission_prompt`) | `WAITING`   |
+  | `Notification` (`idle_prompt`)       | `IDLE`      |
+
+- The ATLAS status line (PLAN-027) and the hooks are passed as one `--settings` argument.
+  A session started with its own `--settings` gets neither, as before.
+- The hooks run `atlas-hook <phase>` (installed next to the wrappers). It discards the hook
+  input, prints nothing and always exits 0, so it never blocks or changes Claude Code. It
+  writes `<run>.turn.json` atomically; a newer phase replaces an unprocessed older one.
+- The LLM session tracker reads turn files with the wrapper events (same watch and 5-second
+  scan), validates every field (`parseTurnEvent`) and passes them to
+  `TerminalActivityService.aiTurn`. Turns never touch shared context.
+
+### State
+
+- The service keeps the latest turn of each running activity in memory: processes do not
+  survive the Engine, so nothing is stored. A finished, interrupted or removed run drops it.
+- Turns of unknown or finished runs are ignored. A repeated phase changes nothing, except a
+  new answer (`RESPONDED`, with a new `at`). `IDLE` never hides an unseen answer.
+- `TerminalActivitySummary.turn` is the turn of the newest running activity that has one.
+
+### Indicators
+
+`terminalIndicator(status, summary, seenTurnAt)` splits a running AI by its turn. The new
+precedence is: DISCONNECTED, FAILED, ATTENTION_REQUIRED, **AI_WAITING**, **AI_RESPONDED**,
+AI_RUNNING, **AI_IDLE**, REVIEWED, IDLE.
+
+| Indicator      | When                                             | Look                   |
+| -------------- | ------------------------------------------------ | ---------------------- |
+| `AI_WAITING`   | Claude Code asks for a permission                | yellow hand icon       |
+| `AI_RESPONDED` | an answer the user has not seen                  | blue message-with-dot  |
+| `AI_RUNNING`   | working, or a session without turns (Codex, A02) | blue sparkles, pulsing |
+| `AI_IDLE`      | open, nothing new                                | faint blue sparkles    |
+
+- An answer is seen when its terminal is the active pane of the shown workspace, or becomes
+  it. The renderer keeps the seen answer per terminal (`useSeenTurn`); leaving the Terminals
+  view stops marking answers as seen.
+- The tooltip and screen-reader text name the turn, e.g. "New response · Claude responded
+  just now" or "Waiting for you · Claude is asking for your permission".
+
+### Tests
+
+- `packages/terminal/tests/activity.test.ts`: indicator precedence with turns and seen
+  answers; turn ordering, repeated and stale turns, newest running session.
+- `apps/engine/tests/project-config.test.ts`: the wrapper's hooks and run id, one
+  `--settings` with the status line, no hooks outside project terminals or with the user's
+  own settings, the hook script's files, `parseTurnEvent`.
+- `apps/engine/tests/terminal-activity.test.ts`: turn files through the Engine to the tab.
+- `apps/desktop/tests/terminal-turn-seen.test.ts`: seen answers and the focused terminal.
+- `tests/e2e/terminal-status.spec.ts`: new answer on a background tab, cleared by opening it;
+  permission request; answer in the active tab seen at once.
+
+### Known limitations
+
+- Codex is not covered (its `notify` setting could feed the same events later).
+- Disabled hooks (`disableAllHooks`, managed-only hooks) or the user's own `--settings` keep
+  the A02 behaviour. The `permission_prompt` and `idle_prompt` matchers need a Claude Code
+  version that reports notification types; without them only `WAITING`/`IDLE` are missing.
+- After the user interrupts an answer, the tab keeps working until Claude Code's idle
+  reminder (about a minute) or the next prompt.
+- Seen answers are per window and are forgotten when the window reloads.
+- An answer in the active pane counts as seen even while the ATLAS window is not focused.
 
 ## Task A06 — Processes drawer and the project window (PLAN-068)
 
@@ -427,6 +509,7 @@ The tab shows one indicator, decided by precedence (`terminalIndicator`, FR-005)
 - Only AI runs started through the ATLAS wrappers are tracked. A Claude Code or Codex binary
   called by full path, bypassing the wrapper, is not.
 - An AI waiting for a permission or an answer is shown as running, not attention (Q1).
+  Superseded for Claude Code by Task A07.
 - Logs, Retry and Operations links do not apply to AI runs in terminals. Background jobs are
   not tied to terminals.
 - The AI indicator blue is not a theme token yet. It matches the existing running-work color
