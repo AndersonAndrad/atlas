@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   GitBranchList,
@@ -62,6 +61,7 @@ import {
   type GitExecutor,
 } from './runner.js';
 import { redactCredentials, sanitizeGitOutput } from './sanitize.js';
+import { UNTRACKED_STAT_LIMITS, readUntracked, untrackedLineStats } from './untracked.js';
 
 export interface GitWorkspaceTimeouts {
   /** Status, diff and other reads. */
@@ -123,12 +123,9 @@ const DEFAULT_LIMITS: GitWorkspaceLimits = {
   maxFiles: 2000,
   maxDiffBytes: 512 * 1024,
   maxDiffLines: 5000,
-  maxUntrackedStatFiles: 200,
-  maxUntrackedFileBytes: 1024 * 1024,
+  maxUntrackedStatFiles: UNTRACKED_STAT_LIMITS.maxFiles,
+  maxUntrackedFileBytes: UNTRACKED_STAT_LIMITS.maxFileBytes,
 };
-
-/** Bytes inspected to tell binary from text, as Git does. */
-const BINARY_SNIFF_BYTES = 8000;
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -1859,29 +1856,17 @@ export class GitWorkspaceService {
     repositoryRoot: string,
     paths: string[],
   ): Promise<Map<string, GitLineStats>> {
-    const stats = new Map<string, GitLineStats>();
-    await Promise.all(
-      paths.slice(0, this.limits.maxUntrackedStatFiles).map(async (file) => {
-        const content = await this.readUntracked(
-          repositoryRoot,
-          file,
-          this.limits.maxUntrackedFileBytes,
-        );
-        if (content === null || content.truncated) return;
-        stats.set(file, {
-          added: content.binary ? null : countLines(content.text),
-          removed: content.binary ? null : 0,
-        });
-      }),
-    );
-    return stats;
+    return untrackedLineStats(repositoryRoot, paths, {
+      maxFiles: this.limits.maxUntrackedStatFiles,
+      maxFileBytes: this.limits.maxUntrackedFileBytes,
+    });
   }
 
   private async untrackedDiff(
     repositoryRoot: string,
     file: string,
   ): Promise<Pick<GitFileDiff, 'binary' | 'truncated' | 'text' | 'added' | 'removed'>> {
-    const content = await this.readUntracked(repositoryRoot, file, this.limits.maxDiffBytes);
+    const content = await readUntracked(repositoryRoot, file, this.limits.maxDiffBytes);
     if (content === null) throw invalid('path', 'The file could not be read.');
     if (content.binary)
       return { binary: true, truncated: false, text: '', added: null, removed: null };
@@ -1896,42 +1881,6 @@ export class GitWorkspaceService {
         ? ''
         : `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join('\n')}`;
     return { binary: false, truncated, text, added: truncated ? null : lines.length, removed: 0 };
-  }
-
-  /**
-   * Reads an untracked file inside the repository. Symbolic links are reported by
-   * their target path, as Git does, and never followed.
-   */
-  private async readUntracked(
-    repositoryRoot: string,
-    file: string,
-    maxBytes: number,
-  ): Promise<{ text: string; binary: boolean; truncated: boolean } | null> {
-    const absolute = path.resolve(repositoryRoot, file);
-    if (!absolute.startsWith(`${path.resolve(repositoryRoot)}${path.sep}`)) return null;
-    try {
-      const info = await lstat(absolute);
-      if (info.isSymbolicLink())
-        return { text: `${await readlink(absolute)}\n`, binary: false, truncated: false };
-      if (!info.isFile()) return null;
-      // O_NOFOLLOW: the file cannot be swapped for a link between lstat and open.
-      const handle = await open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
-      try {
-        const buffer = Buffer.alloc(Math.min(info.size, maxBytes));
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-        const data = buffer.subarray(0, bytesRead);
-        const binary = data.subarray(0, BINARY_SNIFF_BYTES).includes(0);
-        return {
-          text: binary ? '' : data.toString('utf8'),
-          binary,
-          truncated: info.size > maxBytes,
-        };
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      return null;
-    }
   }
 
   private summarizeDiff(
@@ -2089,12 +2038,6 @@ function quotePath(file: string): string {
 
 function invalid(field: string, message: string): AtlasError {
   return new AtlasError('VALIDATION_FAILED', message, { issues: [{ field, message }] });
-}
-
-function countLines(text: string): number {
-  if (text === '') return 0;
-  const newlines = text.split('\n').length - 1;
-  return text.endsWith('\n') ? newlines : newlines + 1;
 }
 
 function suggestedChange(kind: GitFileChangeKind | null): SuggestedFileChange {

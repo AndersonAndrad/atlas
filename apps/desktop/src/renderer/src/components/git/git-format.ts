@@ -1,4 +1,5 @@
 import type {
+  GitLineTotals,
   GitRepositorySnapshot,
   GitUnavailableReason,
   ProjectGitState,
@@ -30,6 +31,12 @@ export function trackingDescription(
   if (snapshot.upstream === null) return 'No upstream branch is configured.';
   if (snapshot.upstreamGone) return `The upstream ${snapshot.upstream} no longer exists.`;
   return `Compared with ${snapshot.upstream} as of the last fetch. ATLAS never fetches.`;
+}
+
+/** Explains the line totals of uncommitted changes. */
+export function lineTotalsDescription(lines: GitLineTotals): string {
+  const partial = lines.partial ? ' Some new files were not counted.' : '';
+  return `${plural(lines.added, 'line')} added and ${plural(lines.removed, 'line')} removed since the last commit.${partial}`;
 }
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });

@@ -761,6 +761,7 @@ export const APP_COMMANDS = [
   'terminal.fontIncrease',
   'terminal.fontDecrease',
   'terminal.fontReset',
+  'terminal.toggleSidebar',
   'app.about',
   'app.settings',
 ] as const;

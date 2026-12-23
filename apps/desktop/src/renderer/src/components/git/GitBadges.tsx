@@ -1,10 +1,10 @@
-import type { GitRepositorySnapshot } from '@atlas/contracts';
+import type { GitLineTotals, GitRepositorySnapshot } from '@atlas/contracts';
 import { ArrowDown, ArrowUp, GitBranch } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { plural } from '@/git/format';
-import { branchLabel, trackingDescription } from './git-format';
+import { branchLabel, lineTotalsDescription, trackingDescription } from './git-format';
 
 function Chip({
   tone = 'neutral',
@@ -66,8 +66,25 @@ export function GitSyncBadges({
   );
 }
 
-/** Compact Git indicators: branch, modified/staged counts and ahead/behind. */
-export function GitBadges({ snapshot }: { snapshot: GitRepositorySnapshot }) {
+/** Lines to commit: added in green and removed in red; nothing without line changes. */
+function GitLinesBadge({ lines }: { lines: GitLineTotals }) {
+  if (lines.added === 0 && lines.removed === 0) return null;
+  return (
+    <Chip tip={lineTotalsDescription(lines)} testId="git-lines">
+      <span className="text-success">+{lines.added}</span>
+      <span className="text-destructive">-{lines.removed}</span>
+    </Chip>
+  );
+}
+
+/** Compact Git indicators: branch, lines to commit, modified/staged counts, ahead/behind. */
+export function GitBadges({
+  snapshot,
+  lines,
+}: {
+  snapshot: GitRepositorySnapshot;
+  lines: GitLineTotals | null;
+}) {
   const { changes } = snapshot;
   return (
     <span className="flex min-w-0 items-center gap-1" data-testid="git-badges">
@@ -75,6 +92,7 @@ export function GitBadges({ snapshot }: { snapshot: GitRepositorySnapshot }) {
         <GitBranch className="size-3" aria-hidden="true" />
         <span className="max-w-28 truncate">{branchLabel(snapshot)}</span>
       </Chip>
+      {lines && <GitLinesBadge lines={lines} />}
       {changes.modified > 0 && (
         <Chip
           tone="warning"

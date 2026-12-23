@@ -43,6 +43,12 @@ export const TERMINAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   { command: 'terminal.fontIncrease', label: 'Increase Font Size', mac: 'Cmd+=', other: 'Ctrl+=' },
   { command: 'terminal.fontDecrease', label: 'Decrease Font Size', mac: 'Cmd+-', other: 'Ctrl+-' },
   { command: 'terminal.fontReset', label: 'Reset Font Size', mac: 'Cmd+0', other: 'Ctrl+0' },
+  {
+    command: 'terminal.toggleSidebar',
+    label: 'Show or Hide Terminal Groups',
+    mac: 'Cmd+B',
+    other: 'Ctrl+Shift+B',
+  },
 ];
 
 const VIEW_SHORTCUTS: readonly ShortcutDefinition[] = [
@@ -167,6 +173,7 @@ export function buildMenuTemplate(options: MenuOptions): MenuItemConstructorOpti
         ...VIEW_SHORTCUTS.map(item),
         { type: 'separator' },
         ...PROJECT_SHORTCUTS.map(item),
+        find('terminal.toggleSidebar'),
         { type: 'separator' },
         find('terminal.fontIncrease'),
         find('terminal.fontDecrease'),

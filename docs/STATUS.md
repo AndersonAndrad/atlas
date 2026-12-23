@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-12-18 — PLAN-089 (terminal tabs show Claude Code answers and permission requests).
+Last updated: 2026-12-23 — PLAN-090 (hide the terminal groups panel; lines to commit in terminals).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -111,6 +111,25 @@ Version 0.59.3. PLAN-088 (CI runs one independent pipeline per platform, Windows
 end-to-end tests brought up to date) is implemented and awaits approval.
 Version 0.60.0. PLAN-089 (terminal tabs show when Claude Code answered, until the tab is
 opened, and when it asks for a permission) is implemented and awaits approval.
+Version 0.61.0. PLAN-090 (a shortcut hides the terminal groups panel; terminal headers show
+the lines to commit) is implemented and awaits approval.
+
+## PLAN-090 — Hide the terminal groups panel; lines to commit
+
+- Approved 2026-12-23 by Douglas Rocha ("aprovo"), presented in the conversation as PLAN-001
+  revision 1, with risks R1–R3 below.
+- ⌘B / Ctrl+Shift+B (View menu) hides or shows the terminal groups panel in the Terminals
+  view. Kept while ATLAS is open; the panel is shown again after a restart. Shift+B alone
+  was rejected because it types a capital B.
+- Terminal headers show `+added -removed` lines since the last commit: staged, unstaged and
+  new files, without binary files. Computed by `GitInspectionService.lineTotals` only for
+  terminals, not for monitored projects. Not stored; no schema change.
+- R1: extra Git work in large repositories. Bounded by the Git timeout and by 200 new files
+  of up to 1 MiB; the tooltip tells when new files were left out, and a failure hides only
+  the totals.
+- R2: edits outside the terminal may take up to 30 s to appear, like the modified count.
+- R3: programs in a terminal no longer receive Ctrl+Shift+B on Windows/Linux.
+- Before the first commit only staged and new files are counted.
 
 ## PLAN-089 — Terminal tabs follow Claude Code turns
 

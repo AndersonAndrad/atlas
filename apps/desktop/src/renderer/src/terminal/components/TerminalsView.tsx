@@ -42,6 +42,8 @@ interface TerminalsViewProps {
   /** The terminal group shown (or UNGROUPED_WORKSPACE); kept by the App for its toolbar. */
   workspace: string;
   onWorkspaceChange: (key: string) => void;
+  /** Hides the terminal groups panel, leaving its width to the terminals. */
+  sidebarHidden: boolean;
   /**
    * Once the view is shown: open a terminal in a project (from the Projects view), show an
    * existing terminal (e.g. a task execution's), run a project's quick command or create a
@@ -95,6 +97,7 @@ export function TerminalsView({
   preferences,
   workspace,
   onWorkspaceChange: setWorkspace,
+  sidebarHidden,
   openRequest,
   onOpenRequestHandled,
   projectsRequest,
@@ -288,44 +291,46 @@ export function TerminalsView({
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1">
-      <aside
-        className="hidden w-72 shrink-0 flex-col border-r md:flex"
-        aria-label="Terminal navigation"
-      >
-        <TerminalSidebar
-          groups={groupList}
-          sessions={sessions}
-          projects={projectList}
-          activeWorkspace={workspaceKey}
-          onSelectWorkspace={selectWorkspace}
-          onSelectTerminal={showTerminal}
-          onCreateGroup={() => setNameDialog({ kind: 'create-group' })}
-          onRenameGroup={(group) => setNameDialog({ kind: 'rename-group', group })}
-          onDeleteGroup={setDeleteGroup}
-          onToggleGroup={(group) =>
-            void run(() => unwrap(api().groups.setCollapsed(group.id, !group.collapsed)))
-          }
-          onMoveGroup={(group, position) =>
-            void run(() => unwrap(api().groups.move(group.id, position)))
-          }
-          onRenameTerminal={(session) => setNameDialog({ kind: 'rename-terminal', session })}
-          onRestoreName={(session) =>
-            updateSession(() => unwrap(api().terminals.rename(session.id, null)))
-          }
-          onMoveTerminal={(session, groupId, position) =>
-            updateSession(() =>
-              unwrap(api().terminals.move(session.id, groupId, Math.max(0, position))),
-            )
-          }
-          onAssociate={(session, projectId) =>
-            updateSession(() => unwrap(api().terminals.associate(session.id, projectId)))
-          }
-          onCloseTerminal={(session) => void requestClose(session.id)}
-          onProjectInfo={(projectId) => setSheet({ kind: 'project', projectId })}
-          onSearchProjects={() => setProjectSurface('palette')}
-          onShowProjects={() => setProjectSurface('drawer')}
-        />
-      </aside>
+      {!sidebarHidden && (
+        <aside
+          className="hidden w-72 shrink-0 flex-col border-r md:flex"
+          aria-label="Terminal navigation"
+        >
+          <TerminalSidebar
+            groups={groupList}
+            sessions={sessions}
+            projects={projectList}
+            activeWorkspace={workspaceKey}
+            onSelectWorkspace={selectWorkspace}
+            onSelectTerminal={showTerminal}
+            onCreateGroup={() => setNameDialog({ kind: 'create-group' })}
+            onRenameGroup={(group) => setNameDialog({ kind: 'rename-group', group })}
+            onDeleteGroup={setDeleteGroup}
+            onToggleGroup={(group) =>
+              void run(() => unwrap(api().groups.setCollapsed(group.id, !group.collapsed)))
+            }
+            onMoveGroup={(group, position) =>
+              void run(() => unwrap(api().groups.move(group.id, position)))
+            }
+            onRenameTerminal={(session) => setNameDialog({ kind: 'rename-terminal', session })}
+            onRestoreName={(session) =>
+              updateSession(() => unwrap(api().terminals.rename(session.id, null)))
+            }
+            onMoveTerminal={(session, groupId, position) =>
+              updateSession(() =>
+                unwrap(api().terminals.move(session.id, groupId, Math.max(0, position))),
+              )
+            }
+            onAssociate={(session, projectId) =>
+              updateSession(() => unwrap(api().terminals.associate(session.id, projectId)))
+            }
+            onCloseTerminal={(session) => void requestClose(session.id)}
+            onProjectInfo={(projectId) => setSheet({ kind: 'project', projectId })}
+            onSearchProjects={() => setProjectSurface('palette')}
+            onShowProjects={() => setProjectSurface('drawer')}
+          />
+        </aside>
+      )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Compact workspace switcher for narrow windows. */}

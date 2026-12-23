@@ -2506,10 +2506,12 @@ export function createEngine(options: EngineOptions = {}): Engine {
     },
     terminalGit: async (terminalId) => {
       const session = requireTerminals().getById(terminalId);
+      const status = await inspectAndWatch(session.currentCwd);
       return {
         directory: session.currentCwd,
         cwdSource: session.cwdSource,
-        git: await inspectAndWatch(session.currentCwd),
+        git: status,
+        lines: status.state === 'repository' ? await git.lineTotals(status.snapshot) : null,
       };
     },
     terminalActivities: async () => {

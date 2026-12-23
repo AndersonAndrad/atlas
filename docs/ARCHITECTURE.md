@@ -244,6 +244,10 @@ processes and a 1.5 s cache per directory. Commands:
 | Local branches, recency (latest commit date)                      | `for-each-ref --sort=-committerdate refs/heads`              |
 | Effective identity (git precedence)                               | `config --get user.name` / `user.email`                      |
 
+Line totals of a terminal's repository (`lineTotals`, PLAN-090) are read apart, only for
+terminals: `diff HEAD --numstat` plus the lines of new files (`ls-files --others`, at most
+200 files of up to 1 MiB each). They are not stored, and a failure only hides them.
+
 Counting policy: each changed path is one entry of `total`; `modified` = unstaged
 tracked changes, `staged` = index changes, `deleted` = staged or unstaged deletions,
 `renamed` = staged renames, plus `untracked` and `conflicted`. A path can be in several

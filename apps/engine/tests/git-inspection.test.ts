@@ -147,6 +147,45 @@ describe.skipIf(!gitAvailable)('GitInspectionService with real repositories', ()
     });
   });
 
+  it('totals staged, unstaged and new lines since the last commit', async () => {
+    const dir = repository('lines');
+    writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\nthree\n');
+    writeFileSync(path.join(dir, 'b.txt'), 'one\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'init');
+    const totals = async () => service.lineTotals(await snapshotOf(dir));
+    expect(await totals()).toBeNull();
+
+    // Staged, then edited again: the line is counted once.
+    writeFileSync(path.join(dir, 'a.txt'), 'ONE\ntwo\nthree\n');
+    git(dir, 'add', 'a.txt');
+    writeFileSync(path.join(dir, 'a.txt'), 'One\ntwo\nthree\n');
+    rmSync(path.join(dir, 'b.txt'));
+    // A new folder is listed file by file; binary and ignored files have no lines.
+    mkdirSync(path.join(dir, 'new'));
+    writeFileSync(path.join(dir, 'new', 'c.txt'), 'x\ny');
+    writeFileSync(path.join(dir, 'image.bin'), Buffer.from([0, 10, 10]));
+    writeFileSync(path.join(dir, '.gitignore'), 'ignored.txt\n');
+    writeFileSync(path.join(dir, 'ignored.txt'), 'no\n');
+    service.invalidate();
+    expect(await totals()).toEqual({ added: 4, removed: 2, partial: false });
+
+    writeFileSync(path.join(dir, 'large.txt'), 'x\n'.repeat(600_000));
+    service.invalidate(await snapshotOf(dir).then((snapshot) => snapshot.repositoryRoot));
+    expect(await totals()).toEqual({ added: 4, removed: 2, partial: true });
+  });
+
+  it('totals staged lines before the first commit', async () => {
+    const dir = repository('unborn-lines');
+    writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n');
+    git(dir, 'add', '.');
+    expect(await service.lineTotals(await snapshotOf(dir))).toEqual({
+      added: 2,
+      removed: 0,
+      partial: false,
+    });
+  });
+
   it('computes ahead/behind from local tracking refs and reports missing upstreams', async () => {
     const origin = repository('origin');
     commit(origin, 'a.txt', 'base', '2026-01-01T00:00:00Z');
@@ -252,6 +291,26 @@ describe('GitInspectionService failure handling', () => {
         throw new GitCommandError('unsafe-ownership', 'dubious');
       }),
     ).toMatchObject({ state: 'unavailable', reason: 'unsafe-ownership' });
+  });
+
+  it('gives no line totals when Git fails', async () => {
+    const service = new GitInspectionService({
+      run: async () => {
+        throw new GitCommandError('timeout', 'slow');
+      },
+    });
+    const changes = {
+      modified: 1,
+      staged: 0,
+      untracked: 0,
+      deleted: 0,
+      renamed: 0,
+      conflicted: 0,
+      total: 1,
+    };
+    expect(
+      await service.lineTotals({ repositoryRoot: temp.dir, unbornHead: false, changes }),
+    ).toBeNull();
   });
 
   it('serves concurrent requests from one inspection and limits concurrency', async () => {
