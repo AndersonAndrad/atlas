@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +12,14 @@ import {
 } from '@atlas/contracts';
 import { describeError, noopLogger, type Logger } from '@atlas/shared';
 import type { ShellEnvironmentTarget } from '@atlas/terminal';
+import {
+  WINDOWS_CLAUDE_SETTINGS,
+  WINDOWS_CLAUDE_WRAPPER,
+  WINDOWS_TURN_HOOK,
+  WINDOWS_TURN_HOOK_CONTENT,
+  windowsClaudeWrapper,
+  windowsTurnHook,
+} from './windows-claude-wrapper.js';
 
 /** Provider CLIs that get the ATLAS wrapper in ATLAS terminals. */
 export const WRAPPED_CLIS = ['claude', 'codex'] as const;
@@ -173,10 +182,8 @@ const statusLineSettings = (binDir: string) => ({
  * Claude Code's idle reminder, idle (e.g. after the user interrupted the answer). Hooks of
  * the user's own settings still run: Claude Code runs the hooks of every settings source.
  */
-const turnHookSettings = (binDir: string) => {
-  const command = (phase: string) => [
-    { type: 'command', command: `${shellQuote(path.join(binDir, TURN_HOOK_SCRIPT))} ${phase}` },
-  ];
+const turnHookSettings = (hook: (phase: string) => object) => {
+  const command = (phase: string) => [hook(phase)];
   return {
     hooks: {
       UserPromptSubmit: [{ hooks: command('working') }],
@@ -190,17 +197,23 @@ const turnHookSettings = (binDir: string) => {
   };
 };
 
+const posixTurnHook = (binDir: string) => (phase: string) => ({
+  type: 'command',
+  command: `${shellQuote(path.join(binDir, TURN_HOOK_SCRIPT))} ${phase}`,
+});
+
 /**
  * Passes the ATLAS settings to Claude Code as one --settings argument: the status line when
  * the usage block chose it ("s"), the turn hooks in an ATLAS project terminal ("h"), or both.
  */
 function claudeSettingsBlock(binDir: string): string {
   const quoted = (value: object) => shellQuote(JSON.stringify(value));
-  const both = { ...statusLineSettings(binDir), ...turnHookSettings(binDir) };
+  const hooks = turnHookSettings(posixTurnHook(binDir));
+  const both = { ...statusLineSettings(binDir), ...hooks };
   return `case "$atlas_status_line$atlas_hooks" in
   sh) set -- --settings ${quoted(both)} "$@" ;;
   s) set -- --settings ${quoted(statusLineSettings(binDir))} "$@" ;;
-  h) set -- --settings ${quoted(turnHookSettings(binDir))} "$@" ;;
+  h) set -- --settings ${quoted(hooks)} "$@" ;;
 esac
 `;
 }
@@ -531,6 +544,12 @@ export class ProjectConfigStore {
       variables.PROMPT_COMMAND = base.PROMPT_COMMAND
         ? `__atlas_path_first; ${base.PROMPT_COMMAND}`
         : '__atlas_path_first';
+    } else if (terminal.terminalId !== undefined) {
+      // Windows names are case-insensitive ("Path"): a second PATH would be ambiguous.
+      const name = Object.keys(base).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+      variables[name] = [this.binDir, base[name]].filter(Boolean).join(path.win32.delimiter);
+      variables.ATLAS_EVENTS_DIR = this.eventsDir;
+      variables.ATLAS_RUN_SEED = String(randomInt(10_000_000, 100_000_000));
     }
     if (terminal.terminalId !== undefined) variables.ATLAS_TERMINAL_ID = terminal.terminalId;
     if (terminal.projectId !== null) {
@@ -543,9 +562,29 @@ export class ProjectConfigStore {
     return variables;
   }
 
-  /** (Re)writes the wrappers; called when the Engine host starts. POSIX only. */
+  /** Claude Code only: its wrapper, the turn hook and the settings that name it (PLAN-091). */
+  private async installWindowsWrapper(): Promise<void> {
+    await mkdir(this.binDir, { recursive: true });
+    await mkdir(this.eventsDir, { recursive: true });
+    const settings = turnHookSettings((phase) =>
+      windowsTurnHook(path.join(this.binDir, WINDOWS_TURN_HOOK), phase),
+    );
+    for (const [name, content] of [
+      [WINDOWS_TURN_HOOK, WINDOWS_TURN_HOOK_CONTENT],
+      [WINDOWS_CLAUDE_SETTINGS, `${JSON.stringify(settings, null, 2)}\n`],
+      [WINDOWS_CLAUDE_WRAPPER, windowsClaudeWrapper(CLAUDE_SUBCOMMANDS)],
+    ] as const) {
+      const file = path.join(this.binDir, name);
+      // cmd reads a batch file while it runs: an unchanged one is left alone.
+      if ((await readFile(file, 'utf8').catch(() => null)) === content) continue;
+      await writeFile(`${file}.tmp`, content);
+      await rename(`${file}.tmp`, file);
+    }
+  }
+
+  /** (Re)writes the wrappers; called when the Engine host starts. */
   async installWrappers(): Promise<void> {
-    if (this.options.platform === 'win32') return;
+    if (this.options.platform === 'win32') return this.installWindowsWrapper();
     await mkdir(this.binDir, { recursive: true, mode: 0o700 });
     for (const cli of WRAPPED_CLIS) {
       const file = path.join(this.binDir, cli);

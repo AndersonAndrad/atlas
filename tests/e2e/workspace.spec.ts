@@ -236,6 +236,7 @@ test('shows Git details for projects and terminals, and plain folders without Gi
   const header = panes(page).first();
   await expect(header.getByTestId('git-branch')).toContainText('main', { timeout: 10_000 });
   await expect(header.getByTestId('git-modified')).toHaveText('M:1');
+  await expect(header.getByTestId('git-lines')).toHaveText(/^\+\d+-\d+$/);
   await expect(header.getByTestId('git-ahead')).toContainText('1');
   await expect(header.getByTestId('git-behind')).toContainText('0');
 

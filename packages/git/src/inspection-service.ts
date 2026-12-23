@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import type {
+  GitLineTotals,
   GitRepositorySnapshot,
   GitStatus,
   GitUnavailableReason,
@@ -7,7 +8,8 @@ import type {
 } from '@atlas/contracts';
 import { describeError, noopLogger, type Logger } from '@atlas/shared';
 import { GitCommandError, type GitRunner } from './runner.js';
-import { parseBranches, parseStatusV2 } from './porcelain.js';
+import { parseBranches, parseNumstat, parseStatusV2 } from './porcelain.js';
+import { UNTRACKED_STAT_LIMITS, untrackedLineStats } from './untracked.js';
 
 export interface GitInspectionOptions {
   run: GitRunner;
@@ -26,6 +28,11 @@ interface CacheEntry {
   result: Promise<GitStatus>;
 }
 
+interface LineCacheEntry {
+  at: number;
+  result: Promise<GitLineTotals | null>;
+}
+
 const RECENT_BRANCHES = 3;
 const PENDING_SUBJECT_MAX_LENGTH = 500;
 const PENDING_AUTHOR_MAX_LENGTH = 200;
@@ -37,6 +44,7 @@ const PENDING_AUTHOR_MAX_LENGTH = 200;
  */
 export class GitInspectionService {
   private readonly cache = new Map<string, CacheEntry>();
+  private readonly lineCache = new Map<string, LineCacheEntry>();
   private readonly queue: (() => void)[] = [];
   private running = 0;
   private readonly logger: Logger;
@@ -69,14 +77,75 @@ export class GitInspectionService {
   invalidate(repositoryRoot?: string): void {
     if (repositoryRoot === undefined) {
       this.cache.clear();
+      this.lineCache.clear();
       return;
     }
+    this.lineCache.delete(repositoryRoot);
     for (const [directory, entry] of this.cache) {
       void entry.result.then((status) => {
         if (status.state === 'repository' && status.snapshot.repositoryRoot === repositoryRoot) {
           if (this.cache.get(directory) === entry) this.cache.delete(directory);
         }
       });
+    }
+  }
+
+  /**
+   * Uncommitted lines of an inspected repository. Kept out of `inspect`, which also runs in
+   * the background for every monitored project. Null when nothing changed or the lines could
+   * not be read: the caller then shows no totals instead of wrong ones.
+   */
+  lineTotals(
+    snapshot: Pick<GitRepositorySnapshot, 'repositoryRoot' | 'unbornHead' | 'changes'>,
+  ): Promise<GitLineTotals | null> {
+    if (snapshot.changes.total === 0) return Promise.resolve(null);
+    const { repositoryRoot } = snapshot;
+    const cached = this.lineCache.get(repositoryRoot);
+    if (cached && Date.now() - cached.at < this.cacheTtlMs) return cached.result;
+    const result = this.lineTotalsNow(snapshot);
+    this.lineCache.set(repositoryRoot, { at: Date.now(), result });
+    if (this.lineCache.size > 256) this.lineCache.delete(this.lineCache.keys().next().value!);
+    return result;
+  }
+
+  private async lineTotalsNow({
+    repositoryRoot,
+    unbornHead,
+    changes,
+  }: Pick<
+    GitRepositorySnapshot,
+    'repositoryRoot' | 'unbornHead' | 'changes'
+  >): Promise<GitLineTotals | null> {
+    try {
+      const [tracked, untracked] = await Promise.all([
+        // Against HEAD, so a line staged and then edited again counts once. Without a commit
+        // yet only the index can be compared. No external diff or textconv program runs.
+        this.git(repositoryRoot, [
+          'diff',
+          ...(unbornHead ? ['--cached'] : ['HEAD']),
+          '--numstat',
+          '-z',
+          '-M',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--',
+        ]),
+        changes.untracked === 0
+          ? ''
+          : this.git(repositoryRoot, ['ls-files', '--others', '--exclude-standard', '-z']),
+      ]);
+      // Untracked nested repositories are listed as folders ("name/") and have no lines here.
+      const paths = untracked.split('\0').filter((file) => file !== '' && !file.endsWith('/'));
+      const added = await untrackedLineStats(repositoryRoot, paths, UNTRACKED_STAT_LIMITS);
+      const totals: GitLineTotals = { added: 0, removed: 0, partial: added.size < paths.length };
+      for (const stats of [...parseNumstat(tracked).values(), ...added.values()]) {
+        totals.added += stats.added ?? 0;
+        totals.removed += stats.removed ?? 0;
+      }
+      return totals;
+    } catch (error) {
+      this.logger.debug('Git line totals unavailable', { error: describeError(error) });
+      return null;
     }
   }
 

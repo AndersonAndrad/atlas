@@ -387,7 +387,7 @@ export function TerminalPane({
             · {projectName}
           </span>
         )}
-        {snapshot && <GitBadges snapshot={snapshot} />}
+        {snapshot && <GitBadges snapshot={snapshot} lines={git.context?.lines ?? null} />}
         {llmUsage && <LlmUsageBadge usage={llmUsage} />}
         <span className="ml-auto flex items-center gap-0.5">
           {mouseCaptured && (

@@ -37,6 +37,16 @@ the user. It supersedes A02 decision **Q1** (no Claude Code hooks).
   scan), validates every field (`parseTurnEvent`) and passes them to
   `TerminalActivityService.aiTurn`. Turns never touch shared context.
 
+### Windows (PLAN-091, version 0.62.0)
+
+- `claude.cmd`, `atlas-hook.cmd` and `claude-settings.json` in `<data>/bin` replace the shell
+  scripts, for PowerShell and cmd. The same event files are written, always with an empty
+  `projectId`: sessions show in tabs but never open shared context.
+- Every ATLAS terminal gets them, with or without a project (`ATLAS_EVENTS_DIR` and
+  `ATLAS_RUN_SEED`, random per terminal). The first eight digits of the run are that seed.
+- Hooks use Claude Code's exec form (`cmd.exe` with `args`), so no other shell starts.
+- Git Bash and WSL run the user's own `claude`, without turns.
+
 ### State
 
 - The service keeps the latest turn of each running activity in memory: processes do not

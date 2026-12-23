@@ -143,11 +143,24 @@ export interface ProjectGitRefreshResult {
   status: GitStatus;
 }
 
+/**
+ * Lines added and removed since the last commit: staged, unstaged and new files. Binary
+ * files have no lines and are left out.
+ */
+export interface GitLineTotals {
+  added: number;
+  removed: number;
+  /** Some new files were too many, too large or unreadable, so `added` is a minimum. */
+  partial: boolean;
+}
+
 /** Git state of a terminal, following its current working directory. */
 export interface TerminalGitContext {
   directory: string;
   cwdSource: 'detected' | 'initial';
   git: GitStatus;
+  /** Uncommitted lines of the repository; null when there are none to count or on failure. */
+  lines: GitLineTotals | null;
 }
 
 /** How a terminal relates to registered projects (for the quick details action). */

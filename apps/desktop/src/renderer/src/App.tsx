@@ -77,6 +77,8 @@ export function App() {
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   /** The terminal group shown in the Terminals view, named in the upper toolbar. */
   const [terminalWorkspace, setTerminalWorkspace] = useState<string>(UNGROUPED_WORKSPACE);
+  /** Terminal groups panel hidden with its shortcut; kept while ATLAS is open (PLAN-090). */
+  const [terminalSidebarHidden, setTerminalSidebarHidden] = useState(false);
   const [openRequest, setOpenRequest] = useState<TerminalOpenRequest | null>(null);
   /** Project palette or drawer asked from the menu; shown by the Terminals view (PLAN-052). */
   const [projectsRequest, setProjectsRequest] = useState<ProjectsNavigationRequest | null>(null);
@@ -174,6 +176,10 @@ export function App() {
               nonce: Date.now(),
             });
             setView('terminals');
+            return;
+          case 'terminal.toggleSidebar':
+            // Only where the panel can be seen, so it never changes unnoticed.
+            if (viewRef.current === 'terminals') setTerminalSidebarHidden((hidden) => !hidden);
             return;
           default:
             break;
@@ -463,6 +469,7 @@ export function App() {
                 preferences={preferences}
                 workspace={terminalWorkspace}
                 onWorkspaceChange={setTerminalWorkspace}
+                sidebarHidden={terminalSidebarHidden}
                 openRequest={openRequest}
                 onOpenRequestHandled={clearOpenRequest}
                 projectsRequest={projectsRequest}

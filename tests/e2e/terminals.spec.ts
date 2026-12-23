@@ -479,6 +479,7 @@ test('documents shortcuts in the application menu', async ({ atlas }) => {
         'terminal.splitDown',
         'terminal.focusNextPane',
         'terminal.search',
+        'terminal.toggleSidebar',
       ].map((id) => [id, Menu.getApplicationMenu()?.getMenuItemById(id)?.accelerator]),
     ),
   );
@@ -487,6 +488,32 @@ test('documents shortcuts in the application menu', async ({ atlas }) => {
     expect(accelerators['terminal.new']).toBe('Cmd+T');
     expect(accelerators['terminal.splitRight']).toBe('Cmd+D');
   }
+});
+
+test('hides and shows the terminal groups panel from its menu shortcut', async ({ atlas }) => {
+  const { app, page } = await atlas.launch();
+  const toggle = () =>
+    app.evaluate(({ Menu }) =>
+      Menu.getApplicationMenu()?.getMenuItemById('terminal.toggleSidebar')?.click(),
+    );
+  await openTerminals(page);
+  const panel = page.getByRole('complementary', { name: 'Terminal navigation' });
+  await expect(panel).toBeVisible();
+  await toggle();
+  await expect(panel).toHaveCount(0);
+
+  // Hidden while another view is shown, and unchanged by the shortcut there.
+  await page.getByRole('button', { name: 'Projects', exact: true }).first().click();
+  await toggle();
+  // Not openTerminals: it chooses the group in the hidden panel.
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('button', { name: 'Terminals' })
+    .click();
+  await expect(page.getByTestId('terminal-workspace')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await toggle();
+  await expect(panel).toBeVisible();
 });
 
 test('closing the window on macOS keeps terminals and reattaches on reopen', async ({ atlas }) => {

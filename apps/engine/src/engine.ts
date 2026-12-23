@@ -111,6 +111,7 @@ import { ShellPreCommitRunner } from './adapters/shell-pre-commit-runner.js';
 import { CUSTOM_SHELLS_FILE_NAME, SystemShellProvider } from './adapters/system-shell-provider.js';
 import { DATABASE_FILE_NAME, resolveDataDir } from './data-dir.js';
 import { ProjectConfigStore, type WRAPPED_CLIS } from './project-config.js';
+import { REAL_CLAUDE_IN_POWERSHELL } from './windows-claude-wrapper.js';
 import {
   GitInspectionService,
   GitOperationCoordinator,
@@ -1660,7 +1661,9 @@ export function createEngine(options: EngineOptions = {}): Engine {
   const promptCommand = (provider: string, file: string | null, shellName: string) => {
     if (file === null) return provider;
     if (/pwsh|powershell/i.test(shellName)) {
-      return `${provider} (Get-Content -Raw -LiteralPath '${file.replace(/'/g, "''")}')`;
+      const cli =
+        platform === 'win32' && provider === 'claude' ? REAL_CLAUDE_IN_POWERSHELL : provider;
+      return `${cli} (Get-Content -Raw -LiteralPath '${file.replace(/'/g, "''")}')`;
     }
     return `${provider} "$(cat ${shellQuote(file)})"`;
   };
@@ -2506,10 +2509,12 @@ export function createEngine(options: EngineOptions = {}): Engine {
     },
     terminalGit: async (terminalId) => {
       const session = requireTerminals().getById(terminalId);
+      const status = await inspectAndWatch(session.currentCwd);
       return {
         directory: session.currentCwd,
         cwdSource: session.cwdSource,
-        git: await inspectAndWatch(session.currentCwd),
+        git: status,
+        lines: status.state === 'repository' ? await git.lineTotals(status.snapshot) : null,
       };
     },
     terminalActivities: async () => {
