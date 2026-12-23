@@ -178,3 +178,53 @@ test('terminal tabs show a new Claude Code answer until the tab is opened (PLAN-
   wrapperEvent(atlas.dataDir, { ...ids, kind: 'end' });
   await expect(status).toHaveAttribute('data-indicator', 'ATTENTION_REQUIRED', { timeout: 10_000 });
 });
+
+test('on Windows the claude command reports its turns to the tab (PLAN-091)', async ({ atlas }) => {
+  test.skip(process.platform !== 'win32', 'The .cmd wrapper exists only on Windows.');
+  // A fake Claude Code that runs the hooks ATLAS gives it, as the real one does.
+  writeFileSync(
+    path.join(atlas.binDir, 'fake-claude.mjs'),
+    `import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+const { hooks } = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--settings') + 1], 'utf8'));
+const fire = (event) => { const [hook] = hooks[event][0].hooks; spawnSync(hook.command, hook.args); };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+fire('UserPromptSubmit');
+await wait(8000);
+fire('Stop');
+await wait(8000);
+`,
+  );
+  writeFileSync(
+    path.join(atlas.binDir, 'claude.cmd'),
+    '@echo off\r\nnode "%~dp0fake-claude.mjs" %*\r\n',
+  );
+  atlas.cli('project', 'add', atlas.workspace('api'));
+  const system = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  // Without the developer's own folders, so the real Claude Code is never started.
+  const { page } = await atlas.launch({
+    env: {
+      PATH: [
+        atlas.binDir,
+        path.dirname(process.execPath),
+        system,
+        path.join(system, 'WindowsPowerShell', 'v1.0'),
+      ].join(path.delimiter),
+    },
+  });
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('button', { name: 'Terminals' })
+    .click();
+  await openProjectTerminal(page, 'api');
+  const status = tabs(page).first().getByTestId('terminal-status');
+  await expect(page.locator('.xterm-screen').first()).toContainText('PS ', { timeout: 20_000 });
+  await page.locator('.xterm-screen').first().click();
+  await page.keyboard.type('claude');
+  await page.keyboard.press('Enter');
+  await expect(status).toHaveAttribute('data-turn', 'WORKING', { timeout: 10_000 });
+  // Look at another terminal while Claude Code works.
+  await openProjectTerminal(page, 'api');
+  await expect(status).toHaveAttribute('data-indicator', 'AI_RESPONDED', { timeout: 15_000 });
+  await expect(status).toHaveAttribute('data-indicator', 'ATTENTION_REQUIRED', { timeout: 15_000 });
+});

@@ -349,6 +349,9 @@ Full description: `docs/sdd/SDD-005-multi-agent-and-shared-context.md`, Part I.
                                           └─► real CLI + "read the ATLAS configuration first"
 ```
 
+On Windows there is only a `claude.cmd` that reports session events and turns (PLAN-091,
+SDD-023 Task A07); it does not read the configuration.
+
 Details and limitations: SDD-005 Part I, "Project configuration for LLMs"; ADR-042.
 
 Automatic sessions and checkpoints (PLAN-021):

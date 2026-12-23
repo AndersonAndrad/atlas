@@ -1,6 +1,6 @@
 # ATLAS Status
 
-Last updated: 2026-12-23 — PLAN-090 (hide the terminal groups panel; lines to commit in terminals).
+Last updated: 2026-12-23 — PLAN-091 (Claude Code turns in terminal tabs on Windows).
 
 **Overall status:** SDD-001, SDD-002 and SDD-003 Milestone A approved. SDD-003 Milestone B,
 SDD-004 Milestone A (with PLAN-009–PLAN-012) and SDD-005 Milestone A stage A1 (Shared
@@ -113,6 +113,25 @@ Version 0.60.0. PLAN-089 (terminal tabs show when Claude Code answered, until th
 opened, and when it asks for a permission) is implemented and awaits approval.
 Version 0.61.0. PLAN-090 (a shortcut hides the terminal groups panel; terminal headers show
 the lines to commit) is implemented and awaits approval.
+Version 0.62.0. PLAN-091 (terminal tabs follow Claude Code turns on Windows) is implemented and
+awaits approval.
+
+## PLAN-091 — Claude Code turns in terminal tabs on Windows
+
+- Revision 1 approved 2026-12-23 by Douglas Rocha ("podemos fazer tudo na mesma branch"), on
+  the branch of PLAN-090. PLAN-089 did nothing on Windows: the wrappers were POSIX only.
+- ATLAS terminals put `<data>/bin/claude.cmd` first on PATH. It reports the start and end of
+  the session and passes the turn hooks as a `--settings` file; see SDD-023 Task A07.
+- Unlike macOS and Linux, it also works in terminals without a project.
+- Not covered on Windows: Codex, Git Bash, WSL, the status line and shared context.
+- R1: like any `.cmd`, it cuts a command-line argument at a line break and may change
+  unusual quoting; `claude.exe` starts the real CLI directly. When both exist, `claude.exe` is
+  used before an npm `claude.cmd`. For this reason, sessions ATLAS starts with a prepared prompt
+  (Start with context, task execution) skip the wrapper in PowerShell and show no turns.
+- R2: each hook starts `cmd.exe` (about 20 ms measured, against 220 ms for PowerShell).
+- R3: a PowerShell profile that puts another `claude` first keeps the previous behaviour.
+- Tried with Claude Code 2.1.357: turns, exit code, Ctrl+C, and hooks of the project's own
+  settings still running. The permission request was tried only with the test hooks.
 
 ## PLAN-090 — Hide the terminal groups panel; lines to commit
 
